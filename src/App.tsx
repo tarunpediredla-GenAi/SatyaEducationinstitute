@@ -10,37 +10,29 @@ import {
   Menu,
   X,
   Heart,
-  User,
-  ShieldCheck,
   ArrowRight,
-  SlidersHorizontal,
-  Play,
-  BookOpen,
-  Sparkles,
-  CheckCircle2,
-  Truck,
-  Lock,
   LogIn,
   LogOut,
-  Star,
-  GraduationCap,
-  ChevronDown,
-  ChevronUp,
-  HelpCircle,
-  Send,
-  Award,
-  Zap,
-  Phone,
-  Home,
-  LayoutGrid,
+  BookOpen,
+  Play,
+  SlidersHorizontal,
+  CheckCircle2,
 } from 'lucide-react';
 import {
   BUSINESS_COMPLIANCE_INFO,
-  matchesCoursePriceTier,
   type CatalogProduct,
   type CourseLesson,
   type CoursePriceTierFilter,
 } from './utils/commerceRules';
+import {
+  filterAndSortCatalog,
+  getCollectionLabel,
+  getProductFormatLabel,
+  getResumeLessonForCourse,
+  type CatalogCollectionFilter,
+  type CatalogLevelFilter,
+  type CatalogSortOption,
+} from './utils/catalogHelpers';
 import { auth, onAuthStateChanged, signOut } from './firebase';
 import { getClientAuthHeaders } from './utils/apiAuth';
 import {
@@ -67,6 +59,7 @@ import {
 } from './components/CartCheckoutView';
 import {
   UserDashboardView,
+  type DashboardTabId,
   type LessonProgressRecord,
   type UserEntitlementSummary,
   type UserOrderSummary,
@@ -84,15 +77,41 @@ type ActiveView =
   | 'admin'
   | StaticPageType;
 
+const PROGRESS_STORAGE_PREFIX = 'satya_lesson_progress_';
+
+function loadSavedProgress(uid: string): Record<string, LessonProgressRecord> {
+  try {
+    const raw = window.localStorage.getItem(`${PROGRESS_STORAGE_PREFIX}${uid}`);
+    if (!raw) return {};
+    const parsed = JSON.parse(raw);
+    if (parsed && typeof parsed === 'object') {
+      return parsed as Record<string, LessonProgressRecord>;
+    }
+  } catch {
+    // Ignore storage unavailability
+  }
+  return {};
+}
+
+function persistSavedProgress(
+  uid: string,
+  progress: Record<string, LessonProgressRecord>
+): void {
+  try {
+    window.localStorage.setItem(`${PROGRESS_STORAGE_PREFIX}${uid}`, JSON.stringify(progress));
+  } catch {
+    // Ignore storage quota errors
+  }
+}
+
 export default function App() {
   const [activeView, setActiveView] = useState<ActiveView>('home');
   const [selectedProductId, setSelectedProductId] = useState<string>(INITIAL_PRODUCTS[0].id);
-  const [heroSpotlightIndex, setHeroSpotlightIndex] = useState<number>(0);
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [authModalOpen, setAuthModalOpen] = useState(false);
   const [authModalMode, setAuthModalMode] = useState<'login' | 'register' | 'reset'>('login');
 
-  // Catalog state synchronized with backend /api/catalog
+  // Catalogue state synchronized with backend /api/catalog
   const [products, setProducts] = useState<CatalogProduct[]>(INITIAL_PRODUCTS);
   const [categories, setCategories] = useState<CategoryItem[]>(INITIAL_CATEGORIES);
   const [courseDetailsMap, setCourseDetailsMap] =
@@ -103,18 +122,14 @@ export default function App() {
 
   // Filters & Sorting
   const [searchQuery, setSearchQuery] = useState('');
+  const [collectionFilter, setCollectionFilter] = useState<CatalogCollectionFilter>('all');
   const [selectedCategory, setSelectedCategory] = useState<string>('All');
   const [priceFilter, setPriceFilter] = useState<CoursePriceTierFilter>('all');
-  const [levelFilter, setLevelFilter] = useState<
-    'all' | 'Beginner' | 'Intermediate' | 'Advanced'
-  >('all');
-  const [sortBy, setSortBy] = useState<'featured' | 'price-asc' | 'price-desc' | 'title'>(
-    'featured'
-  );
+  const [levelFilter, setLevelFilter] = useState<CatalogLevelFilter>('all');
+  const [sortBy, setSortBy] = useState<CatalogSortOption>('featured');
 
-  // User Session & Isolated Personal State (managed strictly via Firebase Authentication)
+  // User Session & Isolated Personal State (managed via Firebase Authentication)
   const [user, setUser] = useState<ActiveUserSession | null>(null);
-
   const [cart, setCart] = useState<CartItemState[]>([
     { productId: 'course-python-mastery', quantity: 1 },
   ]);
@@ -126,17 +141,23 @@ export default function App() {
   const [progressByLessonId, setProgressByLessonId] = useState<
     Record<string, LessonProgressRecord>
   >({});
+
+  const [dashboardInitialTab, setDashboardInitialTab] = useState<DashboardTabId>('courses');
   const [dashboardInitialCourseId, setDashboardInitialCourseId] = useState<string | null>(null);
+  const [dashboardInitialLessonId, setDashboardInitialLessonId] = useState<string | null>(null);
   const [toastMessage, setToastMessage] = useState<string | null>(null);
-  const [openFaqIndex, setOpenFaqIndex] = useState<number | null>(null);
-  const [newsletterEmail, setNewsletterEmail] = useState('');
-  const [newsletterSubmitted, setNewsletterSubmitted] = useState(false);
 
   const showToast = (msg: string) => {
     setToastMessage(msg);
     setTimeout(() => {
       setToastMessage((prev) => (prev === msg ? null : prev));
     }, 3500);
+  };
+
+  const navigateTo = (view: ActiveView) => {
+    setActiveView(view);
+    setMobileMenuOpen(false);
+    window.scrollTo({ top: 0, behavior: 'smooth' });
   };
 
   const handleSignOut = async () => {
@@ -148,7 +169,8 @@ export default function App() {
     setUser(null);
     setOrders([]);
     setEntitlements([]);
-    showToast('Logged out successfully.');
+    setProgressByLessonId({});
+    showToast('Signed out.');
     if (activeView === 'dashboard' || activeView === 'admin') {
       setActiveView('home');
     }
@@ -177,7 +199,7 @@ export default function App() {
         }
       }
     } catch {
-      // Fallback to initial embedded catalog
+      // Fallback to embedded catalog
     } finally {
       setLoadingCatalog(false);
     }
@@ -221,66 +243,78 @@ export default function App() {
 
   useEffect(() => {
     fetchUserLibraryFromServer(user);
+    if (user?.uid) {
+      setProgressByLessonId(loadSavedProgress(user.uid));
+    } else {
+      setProgressByLessonId({});
+    }
   }, [user?.uid]);
 
+  // All published items (courses, engineering books, and children's storybooks)
   const publishedProducts = useMemo(
-    () => products.filter((p) => p.status === 'published' && p.type === 'course'),
+    () => products.filter((p) => p.status === 'published'),
     [products]
   );
 
-  const spotlightProducts = useMemo(() => {
-    const picks = [
-      publishedProducts.find((p) => p.id === 'course-python-mastery'),
-      publishedProducts.find((p) => p.id === 'course-react-typescript'),
-      publishedProducts.find((p) => p.id === 'course-agentic-ai'),
-    ].filter((x): x is CatalogProduct => Boolean(x));
-    return picks.length > 0 ? picks : publishedProducts.slice(0, 3);
+  const recordedCourses = useMemo(
+    () => publishedProducts.filter((p) => p.type === 'course'),
+    [publishedProducts]
+  );
+
+  const engineeringBooks = useMemo(
+    () => publishedProducts.filter((p) => p.type === 'book'),
+    [publishedProducts]
+  );
+
+  const storybooks = useMemo(
+    () => publishedProducts.filter((p) => p.type === 'storybook'),
+    [publishedProducts]
+  );
+
+  const heroShowcaseProducts = useMemo(() => {
+    const featured = publishedProducts.filter((p) => p.featured);
+    return (featured.length >= 3 ? featured : publishedProducts).slice(0, 3);
   }, [publishedProducts]);
 
-  const currentSpotlight = spotlightProducts[heroSpotlightIndex] || spotlightProducts[0];
+  const effectiveCollection: CatalogCollectionFilter =
+    activeView === 'courses' ? 'courses' : collectionFilter;
 
-  const filteredProducts = useMemo(() => {
-    return publishedProducts
-      .filter((prod) => {
-        if (selectedCategory !== 'All' && prod.category !== selectedCategory) {
-          return false;
-        }
+  const filteredProducts = useMemo(
+    () =>
+      filterAndSortCatalog(publishedProducts, {
+        collection: effectiveCollection,
+        category: selectedCategory,
+        priceTier: priceFilter,
+        level: levelFilter,
+        searchQuery,
+        sortBy,
+      }),
+    [
+      publishedProducts,
+      effectiveCollection,
+      selectedCategory,
+      priceFilter,
+      levelFilter,
+      searchQuery,
+      sortBy,
+    ]
+  );
 
-        if (levelFilter !== 'all') {
-          if (!prod.level.toLowerCase().includes(levelFilter.toLowerCase())) {
-            return false;
-          }
-        }
+  const hasActiveFilters =
+    searchQuery.trim().length > 0 ||
+    selectedCategory !== 'All' ||
+    priceFilter !== 'all' ||
+    levelFilter !== 'all' ||
+    (activeView === 'catalog' && collectionFilter !== 'all');
 
-        if (!matchesCoursePriceTier(prod.priceInr, priceFilter)) {
-          return false;
-        }
-
-        if (searchQuery.trim().length > 0) {
-          const q = searchQuery.toLowerCase();
-          const matchTitle = prod.title.toLowerCase().includes(q);
-          const matchCat = prod.category.toLowerCase().includes(q);
-          const matchDesc = prod.shortDescription.toLowerCase().includes(q);
-          const matchAuthor = prod.authorOrInstructor.toLowerCase().includes(q);
-          if (!matchTitle && !matchCat && !matchDesc && !matchAuthor) return false;
-        }
-
-        return true;
-      })
-      .sort((a, b) => {
-        if (sortBy === 'price-asc') return a.priceInr - b.priceInr;
-        if (sortBy === 'price-desc') return b.priceInr - a.priceInr;
-        if (sortBy === 'title') return a.title.localeCompare(b.title);
-        return Number(b.featured) - Number(a.featured);
-      });
-  }, [
-    publishedProducts,
-    selectedCategory,
-    levelFilter,
-    priceFilter,
-    searchQuery,
-    sortBy,
-  ]);
+  const clearAllFilters = () => {
+    setSearchQuery('');
+    setSelectedCategory('All');
+    setPriceFilter('all');
+    setLevelFilter('all');
+    setCollectionFilter('all');
+    setSortBy('featured');
+  };
 
   const handleAddToCart = (product: CatalogProduct) => {
     const clean = formatCleanTitle(product.title);
@@ -305,156 +339,235 @@ export default function App() {
 
   const handleBuyNow = (product: CatalogProduct) => {
     handleAddToCart(product);
-    setActiveView('cart');
+    navigateTo('cart');
   };
 
   const handleToggleWishlist = (productId: string) => {
     setWishlistIds((prev) => {
       if (prev.includes(productId)) {
-        showToast('Removed from your wishlist.');
+        showToast('Removed from wishlist.');
         return prev.filter((id) => id !== productId);
       }
-      showToast('Saved to your wishlist.');
+      showToast('Saved to wishlist.');
       return [...prev, productId];
     });
   };
 
   const handleOpenProductDetail = (productId: string) => {
     setSelectedProductId(productId);
-    setActiveView('product-detail');
-    window.scrollTo({ top: 0, behavior: 'smooth' });
+    navigateTo('product-detail');
+  };
+
+  const handleOpenMyLearning = (
+    courseId?: string,
+    lessonId?: string,
+    tab: DashboardTabId = 'courses'
+  ) => {
+    setDashboardInitialTab(tab);
+    setDashboardInitialCourseId(courseId ?? null);
+    setDashboardInitialLessonId(lessonId ?? null);
+    if (!user) {
+      setAuthModalMode('login');
+      setAuthModalOpen(true);
+      return;
+    }
+    navigateTo('dashboard');
+  };
+
+  const handleToggleLessonCompleted = (
+    courseId: string,
+    lessonId: string,
+    watchedSeconds: number
+  ) => {
+    setProgressByLessonId((prev) => {
+      const current = prev[lessonId];
+      const next: Record<string, LessonProgressRecord> = {
+        ...prev,
+        [lessonId]: {
+          lessonId,
+          courseId,
+          completed: !current?.completed,
+          watchedSeconds: Math.max(watchedSeconds, current?.watchedSeconds || 0),
+        },
+      };
+      if (user?.uid) {
+        persistSavedProgress(user.uid, next);
+      }
+      return next;
+    });
+  };
+
+  const handleUpdateLessonProgress = (
+    courseId: string,
+    lessonId: string,
+    watchedSeconds: number,
+    completed?: boolean
+  ) => {
+    setProgressByLessonId((prev) => {
+      const current = prev[lessonId];
+      const next: Record<string, LessonProgressRecord> = {
+        ...prev,
+        [lessonId]: {
+          lessonId,
+          courseId,
+          completed: completed ?? Boolean(current?.completed),
+          watchedSeconds: Math.max(watchedSeconds, current?.watchedSeconds || 0),
+        },
+      };
+      if (user?.uid) {
+        persistSavedProgress(user.uid, next);
+      }
+      return next;
+    });
   };
 
   const totalCartItemsCount = cart.reduce((acc, item) => acc + item.quantity, 0);
-  const activeBanner = banners.find((b) => b.active) || banners[0];
-  const entitledProductIds = new Set(entitlements.map((e) => e.productId));
+  const entitledProductIds = useMemo(
+    () => new Set(entitlements.map((e) => e.productId)),
+    [entitlements]
+  );
   const selectedProduct =
     products.find((p) => p.id === selectedProductId) || publishedProducts[0];
 
   const renderProductCard = (product: CatalogProduct) => {
+    const isCourse = product.type === 'course';
     const isEntitled = entitledProductIds.has(product.id);
     const isWishlisted = wishlistIds.includes(product.id);
     const isPhysical =
       product.format === 'physical_book' || product.format === 'hybrid_book';
     const cleanTitle = formatCleanTitle(product.title);
-    const discountPercent =
-      product.originalPriceInr > product.priceInr
-        ? Math.round(
-            ((product.originalPriceInr - product.priceInr) /
-              product.originalPriceInr) *
-              100
-          )
-        : 0;
+    const resumeLesson = isCourse && isEntitled
+      ? getResumeLessonForCourse(
+          product.id,
+          lessons.filter((l) => l.courseId === product.id),
+          progressByLessonId
+        )
+      : null;
 
     return (
       <article
         key={product.id}
-        className="group bg-white border border-slate-200/90 rounded-2xl overflow-hidden flex flex-col justify-between transition-all duration-200 hover:-translate-y-1 hover:shadow-xl hover:border-slate-300"
+        className="bg-white border border-[#E4DCCD] rounded-lg overflow-hidden flex flex-col justify-between transition-colors hover:border-[#C9BFA9]"
       >
         <div>
-          {/* Card Visual Area */}
-          <div
+          {/* Distinct artwork framing: landscape 16:10 for courses, portrait 3:4 cover on matting for books */}
+          <button
+            type="button"
             onClick={() => handleOpenProductDetail(product.id)}
-            className="aspect-4/3 cursor-pointer relative overflow-hidden border-b border-slate-100 bg-slate-50"
+            aria-label={`View ${cleanTitle}`}
+            className={`block w-full text-left overflow-hidden border-b border-[#E4DCCD] ${
+              isCourse
+                ? 'aspect-[16/10] bg-[#FAF7F2]'
+                : 'bg-[#F3EDE2] px-8 py-5 flex items-center justify-center'
+            }`}
           >
-            <CoverArtwork
-              product={product}
-              className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-300"
-            />
-          </div>
+            {isCourse ? (
+              <CoverArtwork product={product} className="w-full h-full" />
+            ) : (
+              <div className="w-full max-w-[168px] aspect-[3/4] mx-auto shadow-sm rounded-[3px] overflow-hidden">
+                <CoverArtwork product={product} className="w-full h-full" />
+              </div>
+            )}
+          </button>
 
           {/* Card Content */}
           <div className="p-5 space-y-2.5">
-            <div className="flex items-center justify-between gap-2 text-xs text-slate-500">
-              <span className="font-medium text-[#B48A1E] truncate">
-                {product.category} · {product.language}
-              </span>
-              <div className="flex items-center gap-2 shrink-0">
-                <span className="font-mono-tabular text-slate-600 font-medium">
-                  Instant Access
+            <div className="flex items-start justify-between gap-2 text-xs">
+              <div className="text-[#0F6B6E] font-medium leading-snug">
+                <span>{getCollectionLabel(product.type)}</span>
+                <span className="text-[#C9BFA9] mx-1.5" aria-hidden="true">
+                  ·
                 </span>
-                <button
-                  type="button"
-                  aria-label={`Toggle wishlist for ${cleanTitle}`}
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    handleToggleWishlist(product.id);
-                  }}
-                  className="w-7 h-7 rounded-full border border-slate-200 bg-slate-50 hover:bg-red-50 hover:border-red-200 text-slate-500 hover:text-red-500 flex items-center justify-center transition-colors"
-                >
-                  <Heart
-                    className={`w-3.5 h-3.5 ${
-                      isWishlisted ? 'fill-red-500 text-red-500' : ''
-                    }`}
-                  />
-                </button>
+                <span className="text-[#52647A]">{product.category}</span>
               </div>
+              <button
+                type="button"
+                aria-label={
+                  isWishlisted
+                    ? `Remove ${cleanTitle} from wishlist`
+                    : `Save ${cleanTitle} to wishlist`
+                }
+                onClick={() => handleToggleWishlist(product.id)}
+                className="p-1.5 -mt-1 -mr-1 rounded text-[#52647A] hover:text-[#991B1B] transition-colors shrink-0"
+              >
+                <Heart
+                  className={`w-4 h-4 ${isWishlisted ? 'fill-[#991B1B] text-[#991B1B]' : ''}`}
+                  aria-hidden="true"
+                />
+              </button>
             </div>
 
-            <h3 className="font-display text-base sm:text-[17px] font-bold text-[#0A192F] leading-snug line-clamp-2">
+            <h3 className="font-display text-lg font-semibold text-[#10243E] leading-snug">
               <button
                 type="button"
                 onClick={() => handleOpenProductDetail(product.id)}
-                className="text-left group-hover:text-[#163866] transition-colors focus:outline-none"
+                className="text-left hover:text-[#0F6B6E] transition-colors"
               >
                 {cleanTitle}
               </button>
             </h3>
 
-            <p className="text-xs text-slate-600 line-clamp-2 leading-relaxed">
-              {product.shortDescription}
+            <p className="text-xs text-[#52647A] leading-relaxed">
+              {isCourse ? 'Instructor' : 'Author'}:{' '}
+              <span className="text-[#2C3E55] font-medium">{product.authorOrInstructor}</span>
+              <span className="mx-1.5 text-[#C9BFA9]" aria-hidden="true">
+                ·
+              </span>
+              <span>{product.language}</span>
+            </p>
+
+            <p className="text-xs text-[#52647A]">
+              {getProductFormatLabel(product)}
+              {isCourse && product.duration ? ` · ${product.duration}` : ''}
+              {product.level ? ` · ${product.level}` : ''}
             </p>
           </div>
         </div>
 
-        <div className="px-5 pb-5 pt-3.5 border-t border-slate-100 space-y-3.5 bg-slate-50/50">
-          <div className="flex items-baseline justify-between">
-            <div className="flex items-baseline gap-2">
-              <span className="font-mono-tabular text-xl font-bold text-[#0A192F]">
-                ₹{product.priceInr.toLocaleString('en-IN')}
-              </span>
-              {product.originalPriceInr > product.priceInr && (
-                <>
-                  <span className="font-mono-tabular text-xs text-slate-400 line-through">
-                    ₹{product.originalPriceInr.toLocaleString('en-IN')}
-                  </span>
-                  {discountPercent > 0 && (
-                    <span className="text-[10px] font-bold text-emerald-700 bg-emerald-50 px-1.5 py-0.5 rounded">
-                      Save {discountPercent}%
-                    </span>
-                  )}
-                </>
-              )}
-            </div>
+        <div className="px-5 pb-5 pt-4 border-t border-[#E4DCCD]/80 bg-[#FAF7F2]/50 space-y-3.5">
+          <div className="flex items-baseline justify-between gap-2">
+            <span className="font-mono-tabular text-xl font-bold text-[#10243E]">
+              ₹{product.priceInr.toLocaleString('en-IN')}
+            </span>
+            {isEntitled && (
+              <span className="text-xs font-semibold text-[#166534]">In your library</span>
+            )}
           </div>
 
           <div className="grid grid-cols-2 gap-2">
             <button
               type="button"
               onClick={() => handleOpenProductDetail(product.id)}
-              className="min-h-[44px] sm:min-h-0 py-2.5 px-3 bg-white border border-slate-300 text-slate-800 text-xs font-semibold rounded-lg hover:bg-slate-50 transition-colors whitespace-nowrap text-center"
+              className="min-h-[44px] px-3 py-2 bg-white border border-[#C9BFA9] hover:bg-[#FAF7F2] text-[#10243E] text-xs font-semibold rounded-md transition-colors whitespace-nowrap text-center"
             >
-              {product.type === 'course' ? 'Watch Preview' : 'View Details'}
+              {isCourse ? 'View syllabus' : 'View details'}
             </button>
             {isEntitled ? (
               <button
                 type="button"
-                onClick={() => {
-                  setDashboardInitialCourseId(product.id);
-                  setActiveView('dashboard');
-                }}
-                className="min-h-[44px] sm:min-h-0 py-2.5 px-3 bg-emerald-700 hover:bg-emerald-800 text-white text-xs font-semibold rounded-lg transition-colors whitespace-nowrap text-center"
+                onClick={() =>
+                  handleOpenMyLearning(
+                    isCourse ? product.id : undefined,
+                    resumeLesson?.id,
+                    isCourse ? 'courses' : 'books'
+                  )
+                }
+                className="min-h-[44px] px-3 py-2 bg-[#0F6B6E] hover:bg-[#0B5558] text-white text-xs font-semibold rounded-md transition-colors whitespace-nowrap text-center"
               >
-                Open Library
+                {isCourse
+                  ? resumeLesson
+                    ? 'Continue learning'
+                    : 'Open course'
+                  : 'Open library'}
               </button>
             ) : (
               <button
                 type="button"
                 disabled={isPhysical && product.stock <= 0}
                 onClick={() => handleAddToCart(product)}
-                className="min-h-[44px] sm:min-h-0 py-2.5 px-3 bg-[#0A192F] hover:bg-[#162D50] text-white text-xs font-bold rounded-lg disabled:opacity-50 transition-colors whitespace-nowrap text-center"
+                className="min-h-[44px] px-3 py-2 bg-[#0F6B6E] hover:bg-[#0B5558] text-white text-xs font-semibold rounded-md disabled:opacity-50 transition-colors whitespace-nowrap text-center"
               >
-                {isPhysical && product.stock <= 0 ? 'Out of Stock' : 'Add to Cart'}
+                {isPhysical && product.stock <= 0 ? 'Out of stock' : 'Add to cart'}
               </button>
             )}
           </div>
@@ -464,184 +577,146 @@ export default function App() {
   };
 
   return (
-    <div className="min-h-screen flex flex-col bg-[#F8FAFC] text-[#0F172A] overflow-x-clip">
-      {/* Sticky Professional Navigation Header */}
-      <header className="sticky top-0 z-30 bg-white/95 backdrop-blur-md border-b border-slate-200/90 shadow-xs px-3 sm:px-6 lg:px-8">
-        <div className="max-w-7xl mx-auto h-[52px] sm:h-[72px] flex items-center justify-between gap-2 sm:gap-4 lg:gap-6">
-          {/* Brand Emblem & Wordmark */}
+    <div className="min-h-screen flex flex-col bg-[#FAF7F2] text-[#10243E] overflow-x-clip">
+      {/* Skip Link for Keyboard Navigation */}
+      <a
+        href="#main-content"
+        className="sr-only focus:not-sr-only focus:fixed focus:top-2 focus:left-2 focus:z-50 focus:px-4 focus:py-2 focus:bg-[#0F6B6E] focus:text-white focus:rounded-md focus:text-sm focus:font-semibold"
+      >
+        Skip to main content
+      </a>
+
+      {/* Clean 3-Zone Editorial Header */}
+      <header className="sticky top-0 z-30 bg-[#FAF7F2]/95 backdrop-blur-sm border-b border-[#E4DCCD] px-3 sm:px-6 lg:px-8">
+        <div className="max-w-7xl mx-auto h-14 sm:h-16 flex items-center justify-between gap-2 sm:gap-3">
+          {/* Zone 1: Brand Wordmark */}
           <a
             href="#home"
             onClick={(e) => {
               e.preventDefault();
-              setActiveView('home');
+              navigateTo('home');
             }}
-            className="flex items-center gap-2 sm:gap-3 whitespace-nowrap shrink-0 group focus:outline-none min-w-0"
+            className="flex items-center gap-2 sm:gap-2.5 whitespace-nowrap min-w-0 shrink"
           >
             <img
               src="/logo.png"
-              alt="Satya's Education Logo"
-              className="w-9 h-9 sm:w-11 sm:h-11 object-contain rounded-xl shadow-xs group-hover:scale-105 transition-all bg-white p-0.5 border border-slate-200 shrink-0"
+              alt="Satya’s Education"
+              className="w-7 h-7 sm:w-9 sm:h-9 object-contain rounded-md bg-white p-0.5 border border-[#E4DCCD] shrink-0"
             />
-            <div className="flex flex-col min-w-0">
-              <span className="font-display text-base sm:text-xl font-bold tracking-tight text-[#0A192F] group-hover:text-[#112240] transition-colors leading-none">
-                Satya’s Education
-              </span>
-              <span className="hidden sm:block text-[10px] uppercase font-semibold tracking-wider text-slate-500 mt-1 font-mono-tabular">
-                Online Technology Academy
-              </span>
-            </div>
+            <span className="font-display text-sm sm:text-lg font-semibold tracking-tight text-[#10243E] leading-none truncate">
+              Satya’s Education
+            </span>
           </a>
 
-          {/* Navigation Links */}
+          {/* Zone 2: Primary Navigation (Desktop) */}
           <nav aria-label="Primary Navigation" className="hidden lg:flex items-center">
             <ul className="flex items-center gap-1">
               {[
-                { id: 'home', label: 'Home' },
-                { id: 'courses', label: 'Online Courses' },
-                { id: 'catalog', label: 'Catalog & Tracks' },
-                ...(user ? [{ id: 'dashboard' as const, label: 'My Dashboard' }] : []),
-                ...(user?.role === 'admin'
-                  ? [{ id: 'admin' as const, label: 'Admin Studio' }]
-                  : []),
+                { id: 'home' as const, label: 'Home' },
+                { id: 'courses' as const, label: 'Courses' },
+                { id: 'catalog' as const, label: 'Catalogue' },
+                ...(user ? [{ id: 'dashboard' as const, label: 'My Learning' }] : []),
+                ...(user?.role === 'admin' ? [{ id: 'admin' as const, label: 'Admin' }] : []),
               ].map((item) => {
                 const isActive = activeView === item.id;
                 return (
                   <li key={item.id}>
-                    <a
-                      href={`#${item.id}`}
-                      onClick={(e) => {
-                        e.preventDefault();
-                        if (item.id === 'dashboard' && !user) {
-                          setAuthModalOpen(true);
+                    <button
+                      type="button"
+                      onClick={() => {
+                        if (item.id === 'courses') {
+                          setSelectedCategory('All');
+                          setCollectionFilter('courses');
+                          navigateTo('courses');
                           return;
                         }
-                        if (item.id === 'courses' || item.id === 'catalog') {
+                        if (item.id === 'catalog') {
                           setSelectedCategory('All');
+                          setCollectionFilter('all');
+                          navigateTo('catalog');
+                          return;
                         }
-                        setActiveView(item.id as ActiveView);
+                        if (item.id === 'dashboard') {
+                          handleOpenMyLearning();
+                          return;
+                        }
+                        navigateTo(item.id);
                       }}
-                      className={`relative px-3.5 py-2 rounded-lg text-xs sm:text-sm font-semibold transition-all whitespace-nowrap shrink-0 inline-block ${
+                      aria-current={isActive ? 'page' : undefined}
+                      className={`px-3.5 py-2 rounded-md text-sm font-medium transition-colors whitespace-nowrap shrink-0 ${
                         isActive
-                          ? 'text-[#0A192F] bg-slate-100 shadow-xs'
-                          : 'text-slate-600 hover:text-[#0A192F] hover:bg-slate-50'
+                          ? 'text-[#10243E] bg-[#F3EDE2] font-semibold'
+                          : 'text-[#2C3E55] hover:text-[#10243E] hover:bg-[#F3EDE2]/60'
                       }`}
                     >
                       {item.label}
-                    </a>
+                    </button>
                   </li>
                 );
               })}
             </ul>
           </nav>
 
-          {/* Integrated Search, Cart & Header Authentication Controls */}
-          <div className="flex items-center gap-2 sm:gap-3 shrink-0">
-            {/* Search Input */}
-            <div className="hidden xl:block relative w-48 2xl:w-56">
-              <Search className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
-              <input
-                id="global-catalog-search"
-                type="search"
-                value={searchQuery}
-                onChange={(e) => {
-                  setSearchQuery(e.target.value);
-                  if (activeView !== 'catalog' && activeView !== 'courses') {
-                    setActiveView('catalog');
-                  }
-                }}
-                placeholder="Search Python, Django, AI..."
-                className="w-full pl-8 pr-3 py-1.5 bg-slate-100/90 hover:bg-slate-100 focus:bg-white text-xs text-slate-900 border border-slate-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-[#0A192F] transition-all"
-              />
-            </div>
-
-            {/* Cart Button (shown in top bar on sm+ screens; phones use bottom tab bar Cart) */}
+          {/* Zone 3: Cart, Auth & Mobile Menu */}
+          <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
             <button
               type="button"
-              onClick={() => setActiveView('cart')}
-              className="hidden sm:inline-flex px-3 py-2 text-xs font-semibold text-white bg-[#0A192F] rounded-lg hover:bg-[#112240] transition-colors whitespace-nowrap shrink-0 items-center gap-2 shadow-xs"
-              title="View Cart"
+              onClick={() => navigateTo('cart')}
+              aria-label={`Shopping cart with ${totalCartItemsCount} items`}
+              className="inline-flex items-center gap-1 sm:gap-1.5 px-2 sm:px-3 py-1.5 sm:py-2 min-h-[38px] sm:min-h-[40px] text-xs sm:text-sm font-semibold text-[#10243E] bg-white hover:bg-[#F3EDE2] border border-[#C9BFA9] rounded-md transition-colors whitespace-nowrap"
             >
-              <ShoppingBag className="w-3.5 h-3.5 text-[#D4AF37]" />
+              <ShoppingBag className="w-4 h-4 text-[#0F6B6E]" aria-hidden="true" />
               <span className="hidden sm:inline">Cart</span>
-              <span className="px-1.5 py-0.5 text-[11px] font-mono-tabular font-bold bg-[#D4AF37] text-[#0A192F] rounded">
-                {totalCartItemsCount}
+              <span className="font-mono-tabular text-xs font-bold text-[#0F6B6E]">
+                ({totalCartItemsCount})
               </span>
             </button>
 
-            {/* HEADER AUTHENTICATION ONLY: Exclusively in Navigation Header */}
-            <div className="flex items-center gap-1.5 sm:gap-2">
-              {user ? (
-                /* Authenticated User: Profile + Direct Log Out */
-                <div className="flex items-center gap-1.5 sm:gap-2">
-                  <button
-                    type="button"
-                    onClick={() => setActiveView('dashboard')}
-                    className="inline-flex items-center gap-2 px-2.5 py-1.5 bg-slate-100 hover:bg-slate-200/80 border border-slate-200 rounded-lg text-xs font-semibold text-[#0A192F] transition-colors max-w-[160px] sm:max-w-[200px] truncate"
-                    title={`Profile: ${user.name} (${user.role}). Click to open Dashboard & Profile.`}
-                  >
-                    <span className="w-6 h-6 rounded-full bg-[#0A192F] text-[#D4AF37] flex items-center justify-center text-[11px] font-bold shrink-0">
-                      {user.name.charAt(0).toUpperCase()}
-                    </span>
-                    <span className="truncate hidden sm:inline">
-                      {user.name.split(' ')[0]}
-                    </span>
-                    {user.role === 'admin' ? (
-                      <span className="px-1.5 py-0.5 text-[10px] font-bold bg-[#D4AF37] text-[#0A192F] rounded uppercase">
-                        Admin
-                      </span>
-                    ) : (
-                      <span className="px-1.5 py-0.5 text-[10px] font-medium bg-slate-200 text-slate-700 rounded hidden md:inline">
-                        Profile
-                      </span>
-                    )}
-                  </button>
+            {user ? (
+              <div className="hidden sm:flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => handleOpenMyLearning()}
+                  className="inline-flex items-center gap-2 px-3 py-2 min-h-[40px] bg-[#0F6B6E] hover:bg-[#0B5558] text-white text-xs sm:text-sm font-semibold rounded-md transition-colors whitespace-nowrap"
+                >
+                  <span>My Learning</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={handleSignOut}
+                  aria-label="Sign out"
+                  className="inline-flex items-center gap-1.5 px-3 py-2 min-h-[40px] text-xs sm:text-sm font-medium text-[#2C3E55] hover:text-[#10243E] bg-white hover:bg-[#F3EDE2] border border-[#C9BFA9] rounded-md transition-colors whitespace-nowrap"
+                >
+                  <LogOut className="w-4 h-4" aria-hidden="true" />
+                  <span className="hidden md:inline">Sign out</span>
+                </button>
+              </div>
+            ) : (
+              <button
+                type="button"
+                onClick={() => {
+                  setAuthModalMode('login');
+                  setAuthModalOpen(true);
+                }}
+                className="inline-flex items-center gap-1 sm:gap-1.5 px-2.5 sm:px-4 py-1.5 sm:py-2 min-h-[38px] sm:min-h-[40px] text-xs sm:text-sm font-semibold text-white bg-[#0F6B6E] hover:bg-[#0B5558] rounded-md transition-colors whitespace-nowrap"
+              >
+                <LogIn className="hidden sm:inline w-4 h-4" aria-hidden="true" />
+                <span>Sign in</span>
+              </button>
+            )}
 
-                  <button
-                    type="button"
-                    onClick={handleSignOut}
-                    title="Log Out"
-                    className="inline-flex items-center gap-1.5 px-2.5 py-2 text-xs font-semibold text-slate-700 hover:text-red-700 bg-white hover:bg-red-50 border border-slate-200 hover:border-red-200 rounded-lg transition-all whitespace-nowrap shadow-xs"
-                  >
-                    <LogOut className="w-3.5 h-3.5 text-slate-500 hover:text-red-600" />
-                    <span className="hidden sm:inline">Log Out</span>
-                  </button>
-                </div>
-              ) : (
-                /* Logged Out User: Log In & Sign Up */
-                <div className="flex items-center gap-1.5 sm:gap-2">
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setAuthModalMode('login');
-                      setAuthModalOpen(true);
-                    }}
-                    className="inline-flex items-center gap-1 px-2 sm:px-3 py-1.5 sm:py-2 text-xs font-semibold text-slate-700 hover:text-[#0A192F] hover:bg-slate-100 rounded-lg transition-colors whitespace-nowrap"
-                  >
-                    <LogIn className="w-3.5 h-3.5 text-slate-500" />
-                    <span>Log In</span>
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setAuthModalMode('register');
-                      setAuthModalOpen(true);
-                    }}
-                    className="hidden sm:inline-flex items-center gap-1 px-3 py-2 text-xs font-bold text-[#0A192F] bg-gradient-to-r from-[#D4AF37] to-[#F3E5AB] hover:brightness-105 active:scale-95 rounded-lg shadow-xs transition-all whitespace-nowrap"
-                  >
-                    <span>Sign Up</span>
-                  </button>
-                </div>
-              )}
-            </div>
-
-            {/* Mobile Menu Toggle Button */}
             <button
               type="button"
-              aria-label="Toggle mobile navigation menu"
-              onClick={() => setMobileMenuOpen(!mobileMenuOpen)}
-              className="lg:hidden p-1.5 sm:p-2 text-slate-700 hover:text-[#0A192F] rounded-lg border border-slate-200"
+              aria-label="Toggle navigation menu"
+              aria-expanded={mobileMenuOpen}
+              onClick={() => setMobileMenuOpen((prev) => !prev)}
+              className="lg:hidden p-1.5 sm:p-2 min-h-[38px] min-w-[38px] sm:min-h-[40px] sm:min-w-[40px] flex items-center justify-center text-[#10243E] bg-white hover:bg-[#F3EDE2] border border-[#C9BFA9] rounded-md transition-colors shrink-0"
             >
-              {mobileMenuOpen ? <X className="w-5 h-5" /> : <Menu className="w-5 h-5" />}
+              {mobileMenuOpen ? (
+                <X className="w-5 h-5" aria-hidden="true" />
+              ) : (
+                <Menu className="w-5 h-5" aria-hidden="true" />
+              )}
             </button>
           </div>
         </div>
@@ -650,89 +725,89 @@ export default function App() {
         {mobileMenuOpen && (
           <nav
             aria-label="Mobile Navigation"
-            className="lg:hidden py-4 border-t border-slate-200 space-y-3"
+            className="lg:hidden py-4 border-t border-[#E4DCCD] space-y-3 bg-[#FAF7F2]"
           >
             <div className="relative">
-              <Search className="w-4 h-4 text-slate-400 absolute left-3 top-2.5" />
+              <Search
+                className="w-4 h-4 text-[#52647A] absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none"
+                aria-hidden="true"
+              />
               <input
                 type="search"
-                aria-label="Mobile search online courses"
+                aria-label="Search courses and books"
                 value={searchQuery}
                 onChange={(e) => {
                   setSearchQuery(e.target.value);
-                  if (activeView !== 'catalog') setActiveView('catalog');
+                  if (activeView !== 'catalog' && activeView !== 'courses') {
+                    setActiveView('catalog');
+                  }
                 }}
-                placeholder="Search Python, Django, React, AWS, or AI courses..."
-                className="w-full pl-9 pr-3 py-2 bg-slate-50 text-xs border border-slate-200 rounded-lg"
+                placeholder="Search Python, Django, React, AWS, AI..."
+                className="w-full pl-9 pr-3 py-2.5 bg-white text-sm border border-[#C9BFA9] rounded-md text-[#10243E]"
               />
             </div>
 
-            <ul className="grid grid-cols-1 sm:grid-cols-2 gap-1">
+            <ul className="space-y-1">
               {[
-                { id: 'home', label: 'Home' },
-                { id: 'courses', label: 'Online Technology Courses' },
-                { id: 'catalog', label: 'Full Course Catalog & Filters' },
-                ...(user ? [{ id: 'dashboard' as const, label: 'My Dashboard & Profile' }] : []),
-                ...(user?.role === 'admin'
-                  ? [{ id: 'admin' as const, label: 'Admin Studio' }]
-                  : []),
-              ].map((item) => (
-                <li key={item.id}>
+                { id: 'home' as const, label: 'Home' },
+                { id: 'courses' as const, label: 'Recorded Courses' },
+                { id: 'catalog' as const, label: 'Full Catalogue' },
+                ...(user ? [{ id: 'dashboard' as const, label: 'My Learning' }] : []),
+                ...(user?.role === 'admin' ? [{ id: 'admin' as const, label: 'Admin' }] : []),
+              ].map((item) => {
+                const isActive = activeView === item.id;
+                return (
+                  <li key={item.id}>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        if (item.id === 'courses') {
+                          setSelectedCategory('All');
+                          setCollectionFilter('courses');
+                          navigateTo('courses');
+                          return;
+                        }
+                        if (item.id === 'catalog') {
+                          setSelectedCategory('All');
+                          setCollectionFilter('all');
+                          navigateTo('catalog');
+                          return;
+                        }
+                        if (item.id === 'dashboard') {
+                          handleOpenMyLearning();
+                          return;
+                        }
+                        navigateTo(item.id);
+                      }}
+                      className={`w-full text-left px-3.5 py-2.5 min-h-[44px] rounded-md text-sm font-medium transition-colors ${
+                        isActive
+                          ? 'bg-[#10243E] text-white font-semibold'
+                          : 'text-[#10243E] hover:bg-[#F3EDE2]'
+                      }`}
+                    >
+                      {item.label}
+                    </button>
+                  </li>
+                );
+              })}
+            </ul>
+
+            <div className="pt-3 border-t border-[#E4DCCD]">
+              {user ? (
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-xs text-[#52647A] truncate">
+                    Signed in as <strong className="text-[#10243E]">{user.name}</strong>
+                  </span>
                   <button
                     type="button"
                     onClick={() => {
-                      if (item.id === 'dashboard' && !user) {
-                        setAuthModalMode('login');
-                        setAuthModalOpen(true);
-                      } else {
-                        setActiveView(item.id as ActiveView);
-                      }
                       setMobileMenuOpen(false);
+                      handleSignOut();
                     }}
-                    className={`block w-full text-left px-3 py-2 text-xs font-semibold rounded-lg ${
-                      activeView === item.id
-                        ? 'bg-[#0A192F] text-[#D4AF37]'
-                        : 'text-slate-800 hover:bg-slate-100'
-                    }`}
+                    className="px-3 py-2 text-xs font-semibold text-[#991B1B] bg-white border border-[#FECACA] rounded-md shrink-0"
                   >
-                    {item.label}
+                    Sign out
                   </button>
-                </li>
-              ))}
-            </ul>
-
-            {/* Mobile Header Auth Controls */}
-            <div className="pt-3 border-t border-slate-200">
-              {user ? (
-                <div className="space-y-2">
-                  <div className="flex items-center justify-between text-xs px-1">
-                    <span className="text-slate-600 font-medium">
-                      Signed in as: <strong className="text-[#0A192F]">{user.name}</strong> ({user.role})
-                    </span>
-                  </div>
-                  <div className="grid grid-cols-2 gap-2">
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setActiveView('dashboard');
-                        setMobileMenuOpen(false);
-                      }}
-                      className="py-2 px-3 bg-slate-100 hover:bg-slate-200 text-slate-800 text-xs font-semibold rounded-lg text-center"
-                    >
-                      Profile & Dashboard
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setMobileMenuOpen(false);
-                        handleSignOut();
-                      }}
-                      className="py-2 px-3 bg-red-50 hover:bg-red-100 text-red-700 border border-red-200 text-xs font-bold rounded-lg text-center flex items-center justify-center gap-1.5"
-                    >
-                      <LogOut className="w-3.5 h-3.5" />
-                      <span>Log Out</span>
-                    </button>
-                  </div>
                 </div>
               ) : (
                 <div className="grid grid-cols-2 gap-2">
@@ -743,10 +818,9 @@ export default function App() {
                       setAuthModalMode('login');
                       setAuthModalOpen(true);
                     }}
-                    className="py-2.5 px-3 bg-slate-100 hover:bg-slate-200 text-slate-800 text-xs font-semibold rounded-lg text-center flex items-center justify-center gap-1.5"
+                    className="py-2.5 min-h-[44px] px-3 bg-[#0F6B6E] text-white text-sm font-semibold rounded-md"
                   >
-                    <LogIn className="w-3.5 h-3.5" />
-                    <span>Log In</span>
+                    Sign in
                   </button>
                   <button
                     type="button"
@@ -755,9 +829,9 @@ export default function App() {
                       setAuthModalMode('register');
                       setAuthModalOpen(true);
                     }}
-                    className="py-2.5 px-3 bg-gradient-to-r from-[#D4AF37] to-[#F3E5AB] text-[#0A192F] text-xs font-bold rounded-lg text-center shadow-xs"
+                    className="py-2.5 min-h-[44px] px-3 bg-white border border-[#10243E] text-[#10243E] text-sm font-semibold rounded-md"
                   >
-                    <span>Sign Up</span>
+                    Create account
                   </button>
                 </div>
               )}
@@ -766,656 +840,555 @@ export default function App() {
         )}
       </header>
 
-      {/* Global Toast Notification */}
+      {/* Subtle Toast Notification */}
       {toastMessage && (
         <div
           role="status"
-          className="fixed bottom-20 inset-x-3 sm:inset-x-auto sm:bottom-6 sm:right-6 z-40 bg-[#0A192F] text-white border border-[#D4AF37] px-4 py-3 rounded-xl shadow-lg text-xs font-medium flex items-center gap-2 max-w-md sm:max-w-sm mx-auto sm:mx-0"
+          className="fixed bottom-4 inset-x-4 sm:inset-x-auto sm:bottom-6 sm:right-6 z-40 bg-[#10243E] text-white border border-[#E4DCCD]/25 px-4 py-3 rounded-lg shadow-lg text-xs sm:text-sm font-medium flex items-center gap-2.5 max-w-md sm:max-w-sm mx-auto sm:mx-0"
         >
-          <Sparkles className="w-4 h-4 text-[#D4AF37] shrink-0" />
+          <CheckCircle2 className="w-4 h-4 text-[#8ED3D5] shrink-0" aria-hidden="true" />
           <span className="leading-snug">{toastMessage}</span>
         </div>
       )}
 
-      {/* Main Content Area */}
-      <main className="flex-1">
-        {/* VIEW 1: Storefront Home */}
+      {/* Main Content */}
+      <main id="main-content" className="flex-1">
+        {/* VIEW 1: HOMEPAGE */}
         {activeView === 'home' && (
           <div>
-            {/* Section 1: Storefront Split Hero with Interactive Spotlight Stage */}
-            <section className="relative overflow-hidden bg-gradient-to-br from-[#050D1A] via-[#0A192F] to-[#112240] text-white border-b border-white/10 py-8 sm:py-12 lg:py-16">
-              {/* Ambient Background Glows */}
-              <div className="pointer-events-none absolute -top-40 -left-40 w-96 h-96 bg-[#D4AF37]/10 rounded-full blur-3xl" />
-              <div className="pointer-events-none absolute -bottom-40 -right-40 w-96 h-96 bg-blue-600/10 rounded-full blur-3xl" />
+            {/* Editorial First Screen */}
+            <section className="border-b border-[#E4DCCD] bg-[#FAF7F2] py-5 sm:py-12 lg:py-16">
+              <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
+                <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 sm:gap-8 lg:gap-12 items-center">
+                  {/* Left: Clear publisher proposition and two actions */}
+                  <div className="lg:col-span-6 space-y-3.5 sm:space-y-5">
+                    <p className="text-xs font-mono-tabular uppercase tracking-wider text-[#0F6B6E] font-semibold">
+                      Satya’s Education
+                    </p>
+                    <h1 className="font-display text-[28px] sm:text-4xl lg:text-[46px] font-semibold text-[#10243E] leading-[1.12] tracking-tight">
+                      Recorded courses and books for learners.
+                    </h1>
+                    <p className="text-sm sm:text-base text-[#2C3E55] max-w-xl leading-relaxed">
+                      Self-paced recorded courses in Python, Django, React, AWS DevOps, Generative
+                      AI, and Agentic AI, alongside technical and children’s book collections.
+                    </p>
 
-              <div className="max-w-7xl mx-auto px-3 sm:px-6 lg:px-8 relative z-10">
-                <div className="grid grid-cols-1 lg:grid-cols-12 gap-7 lg:gap-12 items-stretch">
-                  {/* Left Column (7 cols): Headline, Value Proposition, Primary Actions & Category Strip */}
-                  <div className="lg:col-span-7 flex flex-col justify-between space-y-6">
-                    <div className="space-y-4 sm:space-y-5">
-                      <div className="inline-flex items-center gap-2 px-3 py-1.5 rounded-full text-[11px] sm:text-xs font-semibold bg-[#D4AF37]/15 text-[#F3E5AB] border border-[#D4AF37]/35 shadow-sm max-w-full">
-                        <Sparkles className="w-3.5 h-3.5 text-[#D4AF37] shrink-0" />
-                        <span className="tracking-wide truncate">SATYA’S EDUCATION · ONLINE ACADEMY</span>
-                      </div>
-                      <h1 className="font-display responsive-hero-title text-3xl sm:text-4xl lg:text-[46px] font-bold leading-[1.14] tracking-tight text-white">
-                        Master Modern{' '}
-                        <span className="text-transparent bg-clip-text bg-gradient-to-r from-[#FDE047] via-[#D4AF37] to-[#F59E0B]">
-                          Software Engineering, Cloud
-                        </span>{' '}
-                        & Agentic AI Online.
-                      </h1>
-                      <p className="text-sm sm:text-base text-slate-300 max-w-2xl leading-relaxed">
-                        Self-paced HD recorded online courses in Python, Django, React, AWS DevOps,
-                        SQL & Agentic AI. Built with structured syllabi, public free preview
-                        lessons, production code notes, and instant lifetime dashboard access.
-                      </p>
-                      <div className="flex flex-col sm:flex-row sm:flex-wrap items-stretch sm:items-center gap-3 pt-1">
-                        <button
-                          type="button"
-                          onClick={() => setActiveView('courses')}
-                          className="w-full sm:w-auto min-h-[46px] px-6 py-3 bg-gradient-to-r from-[#D4AF37] to-[#F3E5AB] text-[#0A192F] text-sm font-bold rounded-xl hover:brightness-105 active:scale-95 transition-all inline-flex items-center justify-center gap-2 whitespace-nowrap shadow-lg shadow-[#D4AF37]/20"
-                        >
-                          <Play className="w-4 h-4 fill-current" />
-                          <span>Explore Online Courses</span>
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => setActiveView('catalog')}
-                          className="w-full sm:w-auto min-h-[46px] px-6 py-3 bg-white/10 hover:bg-white/15 text-white border border-white/20 text-sm font-semibold rounded-xl active:scale-95 transition-all inline-flex items-center justify-center gap-2 whitespace-nowrap backdrop-blur-xs"
-                        >
-                          <GraduationCap className="w-4 h-4 text-[#D4AF37]" />
-                          <span>Filter by Track & Price</span>
-                        </button>
-                      </div>
-                    </div>
-
-                    {/* Technology Categories Interactive Filter Strip (swipeable on mobile, wrapped on desktop) */}
-                    <div className="pt-4 sm:pt-5 border-t border-white/10">
-                      <p className="text-[11px] font-semibold text-slate-400 uppercase tracking-wider mb-2.5">
-                        EXPLORE 11 ONLINE TECHNOLOGY COURSE TRACKS:
-                      </p>
-                      <div className="flex overflow-x-auto no-scrollbar pb-1 sm:pb-0 sm:flex-wrap gap-2">
-                        {categories.map((cat) => (
-                          <button
-                            key={cat.id}
-                            type="button"
-                            onClick={() => {
-                              setSelectedCategory(cat.name);
-                              setActiveView('catalog');
-                            }}
-                            className="px-3.5 py-2 sm:py-1.5 bg-white/10 hover:bg-[#D4AF37] hover:text-[#0A192F] hover:border-[#D4AF37] border border-white/15 text-xs font-medium text-slate-200 rounded-full transition-all duration-150 whitespace-nowrap shrink-0 shadow-xs active:scale-95"
-                          >
-                            {cat.name}
-                          </button>
-                        ))}
-                      </div>
-                    </div>
-                  </div>
-
-                  {/* Right Column (5 cols): Interactive Featured Online Course Showcase */}
-                  {currentSpotlight && (
-                    <div className="lg:col-span-5 flex flex-col justify-between bg-gradient-to-b from-[#0F223D]/95 to-[#0A182E]/95 border border-[#D4AF37]/35 rounded-2xl p-4 sm:p-6 shadow-2xl backdrop-blur-md space-y-4">
-                      {/* Interactive Spotlight Selector Tabs */}
-                      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-white/10 pb-3">
-                        <span className="text-[11px] font-bold text-[#D4AF37] uppercase tracking-wider flex items-center gap-1.5 shrink-0">
-                          FEATURED COURSES
-                        </span>
-                        <div className="flex items-center gap-1 bg-black/30 p-1 rounded-lg overflow-x-auto no-scrollbar max-w-full">
-                          {spotlightProducts.map((item, idx) => (
-                            <button
-                              key={item.id}
-                              type="button"
-                              onClick={() => setHeroSpotlightIndex(idx)}
-                              className={`px-2.5 py-1.5 sm:py-1 text-[11px] font-semibold rounded-md transition-all whitespace-nowrap shrink-0 ${
-                                heroSpotlightIndex === idx
-                                  ? 'bg-[#D4AF37] text-[#0A192F] shadow-xs'
-                                  : 'text-slate-300 hover:text-white'
-                              }`}
-                            >
-                              {item.category}
-                            </button>
-                          ))}
-                        </div>
-                      </div>
-
-                      {/* Visual Artwork Preview inside Hero */}
-                      <div
-                        onClick={() => handleOpenProductDetail(currentSpotlight.id)}
-                        className="aspect-4/3 sm:aspect-16/10 rounded-xl overflow-hidden border border-white/20 cursor-pointer shadow-inner hover:scale-[1.01] transition-transform"
+                    <div className="grid grid-cols-2 sm:flex sm:flex-wrap items-stretch sm:items-center gap-2.5 sm:gap-3 pt-1">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setSelectedCategory('All');
+                          setCollectionFilter('courses');
+                          navigateTo('courses');
+                        }}
+                        className="min-h-[44px] px-3 sm:px-6 py-2.5 sm:py-3 bg-[#0F6B6E] hover:bg-[#0B5558] text-white text-xs sm:text-sm font-semibold rounded-md transition-colors inline-flex items-center justify-center gap-1.5 sm:gap-2 whitespace-nowrap"
                       >
-                        <CoverArtwork product={currentSpotlight} className="w-full h-full" />
-                      </div>
+                        <Play className="w-3.5 h-3.5 sm:w-4 sm:h-4 shrink-0" aria-hidden="true" />
+                        <span>Explore courses</span>
+                      </button>
 
-                      {/* Spotlight Details & Direct CTA */}
-                      <div className="space-y-3">
-                        <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-slate-300">
-                          <span>
-                            {currentSpotlight.coverType} · {currentSpotlight.language}
-                          </span>
-                          <span className="font-mono-tabular text-[#FDE047] font-semibold px-2 py-0.5 rounded bg-white/10 shrink-0">
-                            {currentSpotlight.level}
-                          </span>
-                        </div>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setSelectedCategory('All');
+                          setCollectionFilter('books');
+                          navigateTo('catalog');
+                        }}
+                        className="min-h-[44px] px-3 sm:px-6 py-2.5 sm:py-3 bg-white hover:bg-[#F3EDE2] text-[#10243E] border border-[#10243E] text-xs sm:text-sm font-semibold rounded-md transition-colors inline-flex items-center justify-center gap-1.5 sm:gap-2 whitespace-nowrap"
+                      >
+                        <BookOpen className="w-3.5 h-3.5 sm:w-4 sm:h-4 text-[#0F6B6E] shrink-0" aria-hidden="true" />
+                        <span>Browse books</span>
+                      </button>
 
-                        <h2 className="font-display text-base sm:text-lg font-bold text-white leading-snug">
-                          {formatCleanTitle(currentSpotlight.title)}
-                        </h2>
+                      {user && (
+                        <button
+                          type="button"
+                          onClick={() => handleOpenMyLearning()}
+                          className="min-h-[46px] px-4 py-3 text-sm font-semibold text-[#0F6B6E] hover:underline inline-flex items-center justify-center gap-1.5 whitespace-nowrap"
+                        >
+                          <span>Go to My Learning</span>
+                          <ArrowRight className="w-4 h-4" aria-hidden="true" />
+                        </button>
+                      )}
+                    </div>
+                  </div>
 
-                        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pt-3 border-t border-white/10">
-                          <div className="flex items-baseline gap-2">
-                            <span className="font-mono-tabular text-2xl font-bold text-white">
-                              ₹{currentSpotlight.priceInr.toLocaleString('en-IN')}
-                            </span>
-                            <span className="font-mono-tabular text-xs text-slate-400 line-through">
-                              ₹{currentSpotlight.originalPriceInr.toLocaleString('en-IN')}
+                  {/* Right: Real catalogue artwork showcase (compact on mobile so collections appear quickly) */}
+                  <div className="lg:col-span-6">
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                      {heroShowcaseProducts[0] && (
+                        <button
+                          type="button"
+                          onClick={() => handleOpenProductDetail(heroShowcaseProducts[0].id)}
+                          className="sm:col-span-2 group bg-white border border-[#E4DCCD] hover:border-[#C9BFA9] rounded-lg overflow-hidden text-left transition-colors"
+                        >
+                          <div className="aspect-[16/9] overflow-hidden border-b border-[#E4DCCD]">
+                            <CoverArtwork
+                              product={heroShowcaseProducts[0]}
+                              className="w-full h-full"
+                            />
+                          </div>
+                          <div className="p-4 flex items-baseline justify-between gap-3">
+                            <div className="min-w-0">
+                              <p className="text-xs text-[#0F6B6E] font-medium">
+                                {heroShowcaseProducts[0].category} · {heroShowcaseProducts[0].language}
+                              </p>
+                              <p className="font-display text-base font-semibold text-[#10243E] group-hover:text-[#0F6B6E] transition-colors mt-0.5 leading-snug">
+                                {formatCleanTitle(heroShowcaseProducts[0].title)}
+                              </p>
+                            </div>
+                            <span className="font-mono-tabular text-sm font-bold text-[#10243E] shrink-0">
+                              ₹{heroShowcaseProducts[0].priceInr.toLocaleString('en-IN')}
                             </span>
                           </div>
+                        </button>
+                      )}
 
-                          <div className="grid grid-cols-2 sm:flex sm:items-center gap-2">
-                            <button
-                              type="button"
-                              onClick={() => handleOpenProductDetail(currentSpotlight.id)}
-                              className="min-h-[42px] sm:min-h-0 px-3.5 py-2 bg-white/10 hover:bg-white/20 text-white text-xs font-semibold rounded-lg transition-colors whitespace-nowrap text-center"
-                            >
-                              Free Preview
-                            </button>
-                            <button
-                              type="button"
-                              onClick={() => handleAddToCart(currentSpotlight)}
-                              className="min-h-[42px] sm:min-h-0 px-3.5 py-2 bg-[#D4AF37] hover:bg-[#e0bc42] text-[#0A192F] text-xs font-bold rounded-lg transition-colors whitespace-nowrap shadow-sm text-center"
-                            >
-                              Add to Cart
-                            </button>
+                      {heroShowcaseProducts.slice(1, 3).map((item) => (
+                        <button
+                          key={item.id}
+                          type="button"
+                          onClick={() => handleOpenProductDetail(item.id)}
+                          className="hidden sm:flex flex-col group bg-white border border-[#E4DCCD] hover:border-[#C9BFA9] rounded-lg overflow-hidden text-left transition-colors"
+                        >
+                          <div className="aspect-[16/10] w-full overflow-hidden border-b border-[#E4DCCD]">
+                            <CoverArtwork product={item} className="w-full h-full" />
                           </div>
-                        </div>
-                      </div>
-                    </div>
-                  )}
-                </div>
-
-                {/* Full-Width 4-Column Academic Architecture Highlights Strip */}
-                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4 mt-10 pt-8 border-t border-white/10 text-xs">
-                  <div className="bg-white/5 hover:bg-white/10 border border-white/10 rounded-xl p-4 flex items-start gap-3.5 transition-colors">
-                    <div className="w-8 h-8 rounded-lg bg-[#D4AF37]/15 border border-[#D4AF37]/30 flex items-center justify-center shrink-0 mt-0.5">
-                      <Play className="w-4 h-4 text-[#D4AF37]" />
-                    </div>
-                    <div>
-                      <p className="font-semibold text-white">HD Course Recordings</p>
-                      <p className="text-slate-300 mt-1 leading-relaxed">
-                        Modular syllabus with public free preview lessons and saved progress.
-                      </p>
-                    </div>
-                  </div>
-                  <div className="bg-white/5 hover:bg-white/10 border border-white/10 rounded-xl p-4 flex items-start gap-3.5 transition-colors">
-                    <div className="w-8 h-8 rounded-lg bg-[#D4AF37]/15 border border-[#D4AF37]/30 flex items-center justify-center shrink-0 mt-0.5">
-                      <Zap className="w-4 h-4 text-[#D4AF37]" />
-                    </div>
-                    <div>
-                      <p className="font-semibold text-white">Instant Lifetime Access</p>
-                      <p className="text-slate-300 mt-1 leading-relaxed">
-                        Stream 1080p modules and code notes immediately inside your dashboard.
-                      </p>
-                    </div>
-                  </div>
-                  <div className="bg-white/5 hover:bg-white/10 border border-white/10 rounded-xl p-4 flex items-start gap-3.5 transition-colors">
-                    <div className="w-8 h-8 rounded-lg bg-[#D4AF37]/15 border border-[#D4AF37]/30 flex items-center justify-center shrink-0 mt-0.5">
-                      <GraduationCap className="w-4 h-4 text-[#D4AF37]" />
-                    </div>
-                    <div>
-                      <p className="font-semibold text-white">Career-Ready Tiers</p>
-                      <p className="text-slate-300 mt-1 leading-relaxed">
-                        Focused ₹10k workshops, ₹20k mastery tracks, and ₹50k flagship programs.
-                      </p>
-                    </div>
-                  </div>
-                  <div className="bg-white/5 hover:bg-white/10 border border-white/10 rounded-xl p-4 flex items-start gap-3.5 transition-colors">
-                    <div className="w-8 h-8 rounded-lg bg-[#D4AF37]/15 border border-[#D4AF37]/30 flex items-center justify-center shrink-0 mt-0.5">
-                      <Lock className="w-4 h-4 text-[#D4AF37]" />
-                    </div>
-                    <div>
-                      <p className="font-semibold text-white">Direct INR Checkout</p>
-                      <p className="text-slate-300 mt-1 leading-relaxed">
-                        Transparent one-time pricing in Indian Rupees via Cashfree UPI & Cards.
-                      </p>
+                          <div className="p-3.5 space-y-1">
+                            <p className="text-[11px] text-[#0F6B6E] font-medium">
+                              {item.category}
+                            </p>
+                            <p className="font-display text-sm font-semibold text-[#10243E] group-hover:text-[#0F6B6E] leading-snug">
+                              {formatCleanTitle(item.title)}
+                            </p>
+                            <p className="font-mono-tabular text-xs font-bold text-[#10243E] pt-0.5">
+                              ₹{item.priceInr.toLocaleString('en-IN')}
+                            </p>
+                          </div>
+                        </button>
+                      ))}
                     </div>
                   </div>
                 </div>
               </div>
             </section>
 
-            {/* Section 2: Featured Online Courses Grid */}
-            <section className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-12 space-y-14">
-              {/* Featured Technology Courses */}
-              <div>
-                <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4 mb-6">
-                  <div>
-                    <p className="text-xs font-mono-tabular text-[#B48A1E] font-semibold">
-                      01. HD VIDEO RECORDINGS · ₹10,000 · ₹20,000 · ₹50,000 TIERS
+            {/* Quick Collection Jump Strip (brings all 3 collections into view fast on mobile) */}
+            <section className="bg-[#F3EDE2] border-b border-[#E4DCCD] py-4">
+              <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 flex flex-wrap items-center justify-between gap-3">
+                <span className="text-xs font-mono-tabular uppercase tracking-wider text-[#52647A] font-semibold">
+                  Collections
+                </span>
+                <div className="flex flex-wrap items-center gap-2 sm:gap-5 text-xs sm:text-sm font-semibold">
+                  <a
+                    href="#collection-courses"
+                    className="text-[#10243E] hover:text-[#0F6B6E] transition-colors"
+                  >
+                    Recorded Courses ({recordedCourses.length})
+                  </a>
+                  <span className="text-[#C9BFA9]" aria-hidden="true">
+                    ·
+                  </span>
+                  <a
+                    href="#collection-engineering-books"
+                    className="text-[#10243E] hover:text-[#0F6B6E] transition-colors"
+                  >
+                    Engineering Books ({engineeringBooks.length})
+                  </a>
+                  <span className="text-[#C9BFA9]" aria-hidden="true">
+                    ·
+                  </span>
+                  <a
+                    href="#collection-storybooks"
+                    className="text-[#10243E] hover:text-[#0F6B6E] transition-colors"
+                  >
+                    Children’s Storybooks ({storybooks.length})
+                  </a>
+                </div>
+              </div>
+            </section>
+
+            {/* COLLECTION 1: RECORDED COURSES */}
+            <section
+              id="collection-courses"
+              className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-12 sm:py-16"
+            >
+              <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4 mb-8">
+                <div className="space-y-1.5">
+                  <p className="text-xs font-mono-tabular uppercase tracking-wider text-[#0F6B6E] font-semibold">
+                    Collection 01
+                  </p>
+                  <h2 className="font-display text-2xl sm:text-3xl font-semibold text-[#10243E]">
+                    Recorded Courses
+                  </h2>
+                  <p className="text-sm text-[#52647A] max-w-2xl">
+                    Modular self-paced recordings with structured syllabi, public free preview
+                    lessons, and code notes.
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setSelectedCategory('All');
+                    setCollectionFilter('courses');
+                    navigateTo('courses');
+                  }}
+                  className="text-sm font-semibold text-[#0F6B6E] hover:underline inline-flex items-center gap-1.5 self-start sm:self-auto whitespace-nowrap"
+                >
+                  <span>View all courses</span>
+                  <ArrowRight className="w-4 h-4" aria-hidden="true" />
+                </button>
+              </div>
+
+              <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
+                {recordedCourses.map(renderProductCard)}
+              </div>
+            </section>
+
+            {/* COLLECTION 2: ENGINEERING BOOKS */}
+            <section
+              id="collection-engineering-books"
+              className="border-t border-[#E4DCCD] bg-[#F3EDE2]/55 py-12 sm:py-16"
+            >
+              <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
+                <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4 mb-8">
+                  <div className="space-y-1.5">
+                    <p className="text-xs font-mono-tabular uppercase tracking-wider text-[#0F6B6E] font-semibold">
+                      Collection 02
                     </p>
-                    <h2 className="font-display text-2xl sm:text-3xl font-bold text-[#0A192F] mt-1">
-                      Featured Online Technology Courses
+                    <h2 className="font-display text-2xl sm:text-3xl font-semibold text-[#10243E]">
+                      Engineering Books
                     </h2>
+                    <p className="text-sm text-[#52647A] max-w-2xl">
+                      Technical reference editions in print and digital formats covering software
+                      architecture and applied computing.
+                    </p>
                   </div>
                   <button
                     type="button"
-                    onClick={() => setActiveView('courses')}
-                    className="text-xs font-semibold text-[#0A192F] hover:underline inline-flex items-center gap-1"
+                    onClick={() => {
+                      setSelectedCategory('All');
+                      setCollectionFilter('books');
+                      navigateTo('catalog');
+                    }}
+                    className="text-sm font-semibold text-[#0F6B6E] hover:underline inline-flex items-center gap-1.5 self-start sm:self-auto whitespace-nowrap"
                   >
-                    <span>Explore All {publishedProducts.length} Online Courses</span>
-                    <ArrowRight className="w-3.5 h-3.5" />
+                    <span>Browse books in catalogue</span>
+                    <ArrowRight className="w-4 h-4" aria-hidden="true" />
                   </button>
                 </div>
 
-                <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
-                  {publishedProducts.slice(0, 6).map(renderProductCard)}
-                </div>
-              </div>
-
-              {/* Section 3: Why Choose Satya's Education? */}
-              <div className="bg-white border border-slate-200/90 rounded-2xl p-6 sm:p-10 shadow-xs space-y-8">
-                <div className="text-center max-w-2xl mx-auto space-y-2">
-                  <p className="text-xs font-mono-tabular text-[#B48A1E] font-semibold tracking-wider uppercase">
-                    02. INSTITUTIONAL RIGOR & HONEST VALUE
-                  </p>
-                  <h2 className="font-display text-2xl sm:text-3xl font-bold text-[#0A192F]">
-                    Why Engineers & Students Choose Satya’s Education
-                  </h2>
-                  <p className="text-xs sm:text-sm text-slate-600 leading-relaxed">
-                    Designed for real-world software engineering competencies, verified learning outcomes, and zero subscription traps.
-                  </p>
-                </div>
-
-                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-6">
-                  <div className="p-5 rounded-xl bg-slate-50 border border-slate-200/80 space-y-3 hover:shadow-md transition-shadow">
-                    <div className="w-10 h-10 rounded-xl bg-[#0A192F] text-[#D4AF37] flex items-center justify-center">
-                      <Zap className="w-5 h-5 text-[#D4AF37]" />
+                {engineeringBooks.length > 0 ? (
+                  <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
+                    {engineeringBooks.map(renderProductCard)}
+                  </div>
+                ) : (
+                  <div className="bg-white border border-[#E4DCCD] rounded-lg p-6 sm:p-8 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+                    <div className="space-y-1 max-w-2xl">
+                      <h3 className="font-display text-lg font-semibold text-[#10243E]">
+                        No engineering book editions are currently published
+                      </h3>
+                      <p className="text-sm text-[#52647A] leading-relaxed">
+                        Published engineering print and digital books added to the catalogue will
+                        appear here with cover previews, format details, and ordering options.
+                      </p>
                     </div>
-                    <h3 className="font-display font-bold text-base text-[#0A192F]">
-                      Practical Engineering Rigor
-                    </h3>
-                    <p className="text-xs text-slate-600 leading-relaxed">
-                      Every module is built around production Python, Django, Cloud, and Agentic AI architectures. No superficial tutorials.
-                    </p>
-                  </div>
-
-                  <div className="p-5 rounded-xl bg-slate-50 border border-slate-200/80 space-y-3 hover:shadow-md transition-shadow">
-                    <div className="w-10 h-10 rounded-xl bg-[#0A192F] text-[#D4AF37] flex items-center justify-center">
-                      <Play className="w-5 h-5 text-[#D4AF37]" />
-                    </div>
-                    <h3 className="font-display font-bold text-base text-[#0A192F]">
-                      1080p Recorded Modules
-                    </h3>
-                    <p className="text-xs text-slate-600 leading-relaxed">
-                      Learn at your own pace with structured video modules, downloadable source code, and detailed architecture walkthroughs.
-                    </p>
-                  </div>
-
-                  <div className="p-5 rounded-xl bg-slate-50 border border-slate-200/80 space-y-3 hover:shadow-md transition-shadow">
-                    <div className="w-10 h-10 rounded-xl bg-[#0A192F] text-[#D4AF37] flex items-center justify-center">
-                      <GraduationCap className="w-5 h-5 text-[#D4AF37]" />
-                    </div>
-                    <h3 className="font-display font-bold text-base text-[#0A192F]">
-                      Lifetime Portal Access
-                    </h3>
-                    <p className="text-xs text-slate-600 leading-relaxed">
-                      One-time enrollment unlocks permanent access to your course videos, future syllabus updates, and progress tracking.
-                    </p>
-                  </div>
-
-                  <div className="p-5 rounded-xl bg-slate-50 border border-slate-200/80 space-y-3 hover:shadow-md transition-shadow">
-                    <div className="w-10 h-10 rounded-xl bg-[#0A192F] text-[#D4AF37] flex items-center justify-center">
-                      <ShieldCheck className="w-5 h-5 text-[#D4AF37]" />
-                    </div>
-                    <h3 className="font-display font-bold text-base text-[#0A192F]">
-                      Transparent INR Pricing
-                    </h3>
-                    <p className="text-xs text-slate-600 leading-relaxed">
-                      Clear ₹10,000, ₹20,000, and ₹50,000 course tiers in INR (₹) with instant access and a 7-day refund policy.
-                    </p>
-                  </div>
-                </div>
-              </div>
-
-              {/* Section 4: How It Works */}
-              <div className="space-y-8">
-                <div className="text-center max-w-2xl mx-auto space-y-2">
-                  <p className="text-xs font-mono-tabular text-[#B48A1E] font-semibold tracking-wider uppercase">
-                    03. STREAMLINED STUDENT JOURNEY
-                  </p>
-                  <h2 className="font-display text-2xl sm:text-3xl font-bold text-[#0A192F]">
-                    How Online Learning at Satya’s Education Works
-                  </h2>
-                  <p className="text-xs sm:text-sm text-slate-600 leading-relaxed">
-                    From public free preview lessons to instant lifetime dashboard access across all enrolled modules.
-                  </p>
-                </div>
-
-                <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
-                  <div className="relative p-6 bg-white border border-slate-200/90 rounded-2xl shadow-xs space-y-3">
-                    <div className="w-10 h-10 rounded-xl bg-[#0A192F] text-[#D4AF37] flex items-center justify-center text-sm font-bold font-mono-tabular">
-                      01
-                    </div>
-                    <h3 className="font-display font-bold text-base text-[#0A192F]">
-                      Discover & Watch Free Previews
-                    </h3>
-                    <p className="text-xs text-slate-600 leading-relaxed">
-                      Browse online courses by technology track or program tier. Watch introductory lessons freely without creating an account.
-                    </p>
-                  </div>
-
-                  <div className="relative p-6 bg-white border border-slate-200/90 rounded-2xl shadow-xs space-y-3">
-                    <div className="w-10 h-10 rounded-xl bg-[#0A192F] text-[#D4AF37] flex items-center justify-center text-sm font-bold font-mono-tabular">
-                      02
-                    </div>
-                    <h3 className="font-display font-bold text-base text-[#0A192F]">
-                      Direct Online Checkout
-                    </h3>
-                    <p className="text-xs text-slate-600 leading-relaxed">
-                      Add courses to your cart, apply coupons like <code className="font-mono-tabular font-bold text-[#0A192F]">SATYA20</code>, and complete enrollment securely in Indian Rupees.
-                    </p>
-                  </div>
-
-                  <div className="relative p-6 bg-white border border-slate-200/90 rounded-2xl shadow-xs space-y-3">
-                    <div className="w-10 h-10 rounded-xl bg-[#0A192F] text-[#D4AF37] flex items-center justify-center text-sm font-bold font-mono-tabular">
-                      03
-                    </div>
-                    <h3 className="font-display font-bold text-base text-[#0A192F]">
-                      Stream Instantly in Dashboard
-                    </h3>
-                    <p className="text-xs text-slate-600 leading-relaxed">
-                      Enrolled courses unlock immediately inside your Student Dashboard with protected HD streaming and progress tracking.
-                    </p>
-                  </div>
-                </div>
-              </div>
-
-              {/* Section 5: Frequently Asked Questions (FAQ) */}
-              <div className="bg-white border border-slate-200/90 rounded-2xl p-6 sm:p-10 shadow-xs space-y-6">
-                <div className="max-w-2xl space-y-2">
-                  <p className="text-xs font-mono-tabular text-[#B48A1E] font-semibold tracking-wider uppercase">
-                    04. QUESTIONS & ANSWERS
-                  </p>
-                  <h2 className="font-display text-2xl sm:text-3xl font-bold text-[#0A192F]">
-                    Frequently Asked Questions
-                  </h2>
-                  <p className="text-xs sm:text-sm text-slate-600 leading-relaxed">
-                    Clear information on online course access, pricing tiers, refunds, and payments.
-                  </p>
-                </div>
-
-                <div className="space-y-3 divide-y divide-slate-100">
-                  {[
-                    {
-                      q: 'How do I access online course recordings after enrolling?',
-                      a: 'As soon as your payment is verified, your enrolled course unlocks immediately inside your personal Student Dashboard. You receive lifetime access to all HD video recordings, syllabus updates, and code notes.',
-                    },
-                    {
-                      q: 'What are the course fee tiers on Satya’s Education?',
-                      a: 'We offer focused engineering workshops at ₹10,000, deep full-stack mastery tracks at ₹20,000, and comprehensive flagship AI & Systems Architect programs at ₹50,000—all one-time INR payments with no recurring subscriptions.',
-                    },
-                    {
-                      q: 'What payment methods are supported on Satya’s Education?',
-                      a: 'Supported payment options include UPI (Google Pay, PhonePe, Paytm, BHIM), Indian Debit & Credit Cards (Visa, MasterCard, RuPay), and Net Banking across all major Indian banks via Cashfree.',
-                    },
-                    {
-                      q: 'What is your Refund and Cancellation Policy?',
-                      a: 'Online course enrollments can be cancelled within 24 hours if no paid lessons have been streamed, and refund requests are honored within 7 days of enrollment provided less than 20% of the video curriculum has been viewed.',
-                    },
-                  ].map((faq, idx) => {
-                    const isOpen = openFaqIndex === idx;
-                    return (
-                      <div key={idx} className="pt-3">
-                        <button
-                          type="button"
-                          onClick={() => setOpenFaqIndex(isOpen ? null : idx)}
-                          className="w-full py-2 flex items-center justify-between text-left text-sm font-bold text-[#0A192F] hover:text-[#B48A1E] transition-colors focus:outline-none"
-                        >
-                          <span>{faq.q}</span>
-                          {isOpen ? (
-                            <ChevronUp className="w-4 h-4 text-[#B48A1E] shrink-0" />
-                          ) : (
-                            <ChevronDown className="w-4 h-4 text-slate-400 shrink-0" />
-                          )}
-                        </button>
-                        {isOpen && (
-                          <p className="text-xs sm:text-sm text-slate-600 leading-relaxed pt-1.5 pb-2">
-                            {faq.a}
-                          </p>
-                        )}
-                      </div>
-                    );
-                  })}
-                </div>
-              </div>
-
-              {/* Section 6: Direct Student & Academic Inquiry Desk */}
-              <div className="bg-gradient-to-br from-[#0A192F] via-[#112240] to-[#0A192F] text-white rounded-2xl p-6 sm:p-10 shadow-lg border border-slate-800 grid grid-cols-1 lg:grid-cols-12 gap-8 items-center">
-                <div className="lg:col-span-7 space-y-4">
-                  <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full text-xs font-semibold bg-[#D4AF37]/20 text-[#F3E5AB] border border-[#D4AF37]/40">
-                    <Award className="w-3.5 h-3.5 text-[#D4AF37]" />
-                    <span>ACADEMIC COUNSELING & SYLLABUS UPDATES</span>
-                  </div>
-                  <h2 className="font-display text-2xl sm:text-3xl font-bold leading-tight">
-                    Stay Updated on New Online Courses & Syllabi
-                  </h2>
-                  <p className="text-xs sm:text-sm text-slate-300 leading-relaxed max-w-xl">
-                    Get notified when new engineering modules, Python 3.12 labs, Cloud tracks, and Agentic AI programs are released. No spam, ever.
-                  </p>
-                  <div className="flex flex-wrap items-center gap-4 text-xs text-slate-300 pt-2">
-                    <span className="flex items-center gap-1.5">
-                      <CheckCircle2 className="w-4 h-4 text-[#D4AF37]" />
-                      Direct support: {BUSINESS_COMPLIANCE_INFO.supportEmail}
-                    </span>
-                    <span className="flex items-center gap-1.5">
-                      <Phone className="w-4 h-4 text-[#D4AF37]" />
-                      Helpline: {BUSINESS_COMPLIANCE_INFO.supportPhone}
-                    </span>
-                  </div>
-                </div>
-
-                <div className="lg:col-span-5 bg-white/5 border border-white/10 rounded-xl p-5 space-y-3 backdrop-blur-xs">
-                  <h3 className="font-display font-bold text-sm text-white">
-                    Request Course Syllabus or Assistance
-                  </h3>
-                  {newsletterSubmitted ? (
-                    <div className="p-3 bg-emerald-950/60 border border-emerald-500/50 rounded-lg text-xs text-emerald-200 flex items-center gap-2">
-                      <CheckCircle2 className="w-4 h-4 text-emerald-400 shrink-0" />
-                      <span>Thank you! Your inquiry has been noted by our academic desk.</span>
-                    </div>
-                  ) : (
-                    <form
-                      onSubmit={(e) => {
-                        e.preventDefault();
-                        if (!newsletterEmail.trim()) return;
-                        setNewsletterSubmitted(true);
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setSelectedCategory('All');
+                        setCollectionFilter('all');
+                        navigateTo('catalog');
                       }}
-                      className="space-y-2.5"
+                      className="px-4 py-2.5 min-h-[44px] bg-white border border-[#10243E] hover:bg-[#FAF7F2] text-[#10243E] text-xs sm:text-sm font-semibold rounded-md whitespace-nowrap self-start sm:self-auto transition-colors"
                     >
-                      <input
-                        type="email"
-                        value={newsletterEmail}
-                        onChange={(e) => setNewsletterEmail(e.target.value)}
-                        placeholder="Enter your email address..."
-                        required
-                        className="w-full px-3.5 py-2 text-xs bg-white text-slate-900 border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-[#D4AF37]"
-                      />
-                      <button
-                        type="submit"
-                        className="w-full py-2.5 px-4 bg-gradient-to-r from-[#D4AF37] to-[#F3E5AB] text-[#0A192F] font-bold text-xs rounded-lg hover:brightness-105 transition-all shadow-xs"
-                      >
-                        Subscribe to Syllabus Updates
-                      </button>
-                    </form>
-                  )}
-                  <p className="text-[11px] text-slate-400 text-center">
-                    Operated by {BUSINESS_COMPLIANCE_INFO.tradeName} · Registered Entity: {BUSINESS_COMPLIANCE_INFO.legalName}
+                      View full catalogue
+                    </button>
+                  </div>
+                )}
+              </div>
+            </section>
+
+            {/* COLLECTION 3: CHILDREN'S STORYBOOKS */}
+            <section
+              id="collection-storybooks"
+              className="border-t border-[#E4DCCD] bg-[#FAF7F2] py-12 sm:py-16"
+            >
+              <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
+                <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4 mb-8">
+                  <div className="space-y-1.5">
+                    <p className="text-xs font-mono-tabular uppercase tracking-wider text-[#0F6B6E] font-semibold">
+                      Collection 03
+                    </p>
+                    <h2 className="font-display text-2xl sm:text-3xl font-semibold text-[#10243E]">
+                      Children’s Storybooks
+                    </h2>
+                    <p className="text-sm text-[#52647A] max-w-2xl">
+                      Illustrated storybooks and early-reader editions published for young learners.
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setSelectedCategory('All');
+                      setCollectionFilter('storybooks');
+                      navigateTo('catalog');
+                    }}
+                    className="text-sm font-semibold text-[#0F6B6E] hover:underline inline-flex items-center gap-1.5 self-start sm:self-auto whitespace-nowrap"
+                  >
+                    <span>Browse storybooks in catalogue</span>
+                    <ArrowRight className="w-4 h-4" aria-hidden="true" />
+                  </button>
+                </div>
+
+                {storybooks.length > 0 ? (
+                  <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
+                    {storybooks.map(renderProductCard)}
+                  </div>
+                ) : (
+                  <div className="bg-white border border-[#E4DCCD] rounded-lg p-6 sm:p-8 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+                    <div className="space-y-1 max-w-2xl">
+                      <h3 className="font-display text-lg font-semibold text-[#10243E]">
+                        No children’s storybooks are currently published
+                      </h3>
+                      <p className="text-sm text-[#52647A] leading-relaxed">
+                        Published storybook editions added to the catalogue will appear here with
+                        original cover artwork, language, and format details.
+                      </p>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => navigateTo('contact')}
+                      className="px-4 py-2.5 min-h-[44px] bg-white border border-[#C9BFA9] hover:bg-[#FAF7F2] text-[#10243E] text-xs sm:text-sm font-semibold rounded-md whitespace-nowrap self-start sm:self-auto transition-colors"
+                    >
+                      Contact publisher desk
+                    </button>
+                  </div>
+                )}
+              </div>
+            </section>
+
+            {/* Subject Tracks Index */}
+            <section className="border-t border-[#E4DCCD] bg-[#F3EDE2]/60 py-12 sm:py-14">
+              <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 space-y-6">
+                <div>
+                  <h2 className="font-display text-xl sm:text-2xl font-semibold text-[#10243E]">
+                    Browse by subject track
+                  </h2>
+                  <p className="text-sm text-[#52647A] mt-1">
+                    Filter the catalogue directly by technology or subject discipline.
                   </p>
+                </div>
+
+                <div className="flex flex-wrap gap-2">
+                  {categories.map((cat) => (
+                    <button
+                      key={cat.id}
+                      type="button"
+                      onClick={() => {
+                        setCollectionFilter('all');
+                        setSelectedCategory(cat.name);
+                        navigateTo('catalog');
+                      }}
+                      className="px-3.5 py-2 min-h-[40px] bg-white hover:bg-[#0F6B6E] hover:text-white hover:border-[#0F6B6E] border border-[#C9BFA9] text-[#10243E] text-xs sm:text-sm font-medium rounded-md transition-colors"
+                    >
+                      {cat.name}
+                    </button>
+                  ))}
                 </div>
               </div>
             </section>
           </div>
         )}
 
-        {/* VIEW 2: Online Course Catalog Views */}
-        {(activeView === 'courses' || activeView === 'catalog') && (
-          <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-8 space-y-6">
-            <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4 border-b border-slate-200 pb-5">
-              <div>
-                <p className="text-xs font-mono-tabular text-[#B48A1E] font-semibold">
-                  SATYA’S EDUCATION · ONLINE COURSES
+        {/* VIEW 2: CATALOGUE & COURSES */}
+        {(activeView === 'catalog' || activeView === 'courses') && (
+          <section className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-8 sm:py-12 space-y-8">
+            <div className="border-b border-[#E4DCCD] pb-6 flex flex-col md:flex-row md:items-end justify-between gap-4">
+              <div className="space-y-1.5">
+                <p className="text-xs font-mono-tabular uppercase tracking-wider text-[#0F6B6E] font-semibold">
+                  {activeView === 'courses' ? 'Recorded Courses' : 'Full Catalogue'}
                 </p>
-                <h1 className="font-display text-2xl sm:text-3xl font-bold text-[#0A192F] mt-1">
+                <h1 className="font-display text-2xl sm:text-3xl font-semibold text-[#10243E]">
                   {activeView === 'courses'
-                    ? 'Online Technology Course Recordings'
-                    : 'Complete Online Course Catalog'}
+                    ? 'Recorded Technology Courses'
+                    : 'Courses & Books Catalogue'}
                 </h1>
+                <p className="text-sm text-[#52647A]">
+                  {loadingCatalog
+                    ? 'Loading catalogue...'
+                    : `Showing ${filteredProducts.length} of ${publishedProducts.length} published items.`}
+                </p>
               </div>
-              <span className="text-xs text-slate-500 font-mono-tabular">
-                Showing {filteredProducts.length} course(s)
-              </span>
+
+              {/* Search Input */}
+              <div className="relative w-full md:w-80">
+                <Search
+                  className="w-4 h-4 text-[#52647A] absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none"
+                  aria-hidden="true"
+                />
+                <input
+                  id="catalogue-search-input"
+                  type="search"
+                  aria-label="Search catalogue by title, topic, or author"
+                  value={searchQuery}
+                  onChange={(e) => setSearchQuery(e.target.value)}
+                  placeholder="Search title, topic, author, or language..."
+                  className="w-full pl-10 pr-4 py-2.5 bg-white text-sm text-[#10243E] border border-[#C9BFA9] rounded-md"
+                />
+              </div>
             </div>
 
-            {/* Category & Attribute Filter Controls */}
-            <div className="bg-white border border-slate-200 rounded-xl p-4 sm:p-5 space-y-4">
-              <div className="flex items-center gap-2 text-xs font-semibold text-slate-700">
-                <SlidersHorizontal className="w-4 h-4 text-[#B48A1E]" />
-                <span>Filter by Technology Track:</span>
-              </div>
-              <div className="flex overflow-x-auto no-scrollbar pb-1 sm:pb-0 sm:flex-wrap gap-1.5">
-                <button
-                  type="button"
-                  onClick={() => setSelectedCategory('All')}
-                  className={`px-3 py-2 sm:py-1.5 rounded-md text-xs font-semibold transition-colors whitespace-nowrap shrink-0 ${
-                    selectedCategory === 'All'
-                      ? 'bg-[#0A192F] text-white'
-                      : 'bg-slate-100 text-slate-700 hover:bg-slate-200'
-                  }`}
-                >
-                  All Tracks
-                </button>
-                {categories.map((cat) => (
+            {/* Filter Bar */}
+            <div className="bg-white border border-[#E4DCCD] rounded-lg p-4 sm:p-5 space-y-4">
+              {/* Collection Tabs (on Catalogue view) */}
+              {activeView === 'catalog' && (
+                <div className="flex flex-wrap items-center gap-2 pb-4 border-b border-[#E4DCCD]">
+                  <span className="text-xs font-semibold text-[#52647A] mr-1 inline-flex items-center gap-1.5">
+                    <SlidersHorizontal className="w-3.5 h-3.5" aria-hidden="true" />
+                    <span>Collection:</span>
+                  </span>
+                  {(
+                    [
+                      { id: 'all', label: `All (${publishedProducts.length})` },
+                      { id: 'courses', label: `Recorded Courses (${recordedCourses.length})` },
+                      { id: 'books', label: `Engineering Books (${engineeringBooks.length})` },
+                      { id: 'storybooks', label: `Children’s Storybooks (${storybooks.length})` },
+                    ] as const
+                  ).map((col) => (
+                    <button
+                      key={col.id}
+                      type="button"
+                      onClick={() => setCollectionFilter(col.id)}
+                      className={`px-3 py-1.5 min-h-[36px] text-xs font-semibold rounded-md transition-colors ${
+                        collectionFilter === col.id
+                          ? 'bg-[#10243E] text-white'
+                          : 'bg-[#FAF7F2] border border-[#E4DCCD] text-[#2C3E55] hover:border-[#C9BFA9]'
+                      }`}
+                    >
+                      {col.label}
+                    </button>
+                  ))}
+                </div>
+              )}
+
+              {/* Subject Tracks + Selects */}
+              <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4">
+                <div className="flex flex-wrap items-center gap-1.5">
                   <button
-                    key={cat.id}
                     type="button"
-                    onClick={() => setSelectedCategory(cat.name)}
-                    className={`px-3 py-2 sm:py-1.5 rounded-md text-xs font-semibold transition-colors whitespace-nowrap shrink-0 ${
-                      selectedCategory === cat.name
-                        ? 'bg-[#0A192F] text-white'
-                        : 'bg-slate-100 text-slate-700 hover:bg-slate-200'
+                    onClick={() => setSelectedCategory('All')}
+                    className={`px-3 py-1.5 min-h-[36px] text-xs font-semibold rounded-md transition-colors ${
+                      selectedCategory === 'All'
+                        ? 'bg-[#0F6B6E] text-white'
+                        : 'bg-[#FAF7F2] border border-[#E4DCCD] text-[#2C3E55] hover:border-[#C9BFA9]'
                     }`}
                   >
-                    {cat.name}
+                    All tracks
                   </button>
-                ))}
-              </div>
+                  {categories.map((cat) => (
+                    <button
+                      key={cat.id}
+                      type="button"
+                      onClick={() => setSelectedCategory(cat.name)}
+                      className={`px-3 py-1.5 min-h-[36px] text-xs font-medium rounded-md transition-colors ${
+                        selectedCategory === cat.name
+                          ? 'bg-[#0F6B6E] text-white font-semibold'
+                          : 'bg-[#FAF7F2] border border-[#E4DCCD] text-[#2C3E55] hover:border-[#C9BFA9]'
+                      }`}
+                    >
+                      {cat.name}
+                    </button>
+                  ))}
+                </div>
 
-              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 pt-3 border-t border-slate-200">
-                <div>
-                  <label
-                    htmlFor="filter-price-select"
-                    className="block text-[11px] font-semibold text-slate-500 mb-1"
-                  >
-                    Price Tier (INR)
-                  </label>
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5 shrink-0">
                   <select
-                    id="filter-price-select"
+                    aria-label="Filter by price tier"
                     value={priceFilter}
-                    onChange={(e) =>
-                      setPriceFilter(e.target.value as CoursePriceTierFilter)
-                    }
-                    className="w-full px-3 py-2 text-xs border border-slate-300 rounded-lg bg-white"
+                    onChange={(e) => setPriceFilter(e.target.value as CoursePriceTierFilter)}
+                    className="px-3 py-2 text-xs bg-white border border-[#C9BFA9] rounded-md text-[#10243E]"
                   >
-                    <option value="all">All Prices (₹10,000+)</option>
-                    <option value="10k">₹10,000 – ₹19,999</option>
-                    <option value="20k">₹20,000 – ₹49,999</option>
-                    <option value="50k">₹50,000 & Above</option>
+                    <option value="all">All prices</option>
+                    <option value="10000">₹10,000</option>
+                    <option value="20000">₹20,000</option>
+                    <option value="50000">₹50,000</option>
                   </select>
-                </div>
 
-                <div>
-                  <label
-                    htmlFor="filter-level-select"
-                    className="block text-[11px] font-semibold text-slate-500 mb-1"
-                  >
-                    Course Level
-                  </label>
                   <select
-                    id="filter-level-select"
+                    aria-label="Filter by level"
                     value={levelFilter}
-                    onChange={(e) =>
-                      setLevelFilter(
-                        e.target.value as 'all' | 'Beginner' | 'Intermediate' | 'Advanced'
-                      )
-                    }
-                    className="w-full px-3 py-2 text-xs border border-slate-300 rounded-lg bg-white"
+                    onChange={(e) => setLevelFilter(e.target.value as CatalogLevelFilter)}
+                    className="px-3 py-2 text-xs bg-white border border-[#C9BFA9] rounded-md text-[#10243E]"
                   >
-                    <option value="all">All Levels</option>
-                    <option value="Beginner">Beginner Friendly</option>
+                    <option value="all">All levels</option>
+                    <option value="Beginner">Beginner</option>
                     <option value="Intermediate">Intermediate</option>
-                    <option value="Advanced">Advanced / Flagship</option>
+                    <option value="Advanced">Advanced</option>
                   </select>
-                </div>
 
-                <div>
-                  <label
-                    htmlFor="filter-sort-select"
-                    className="block text-[11px] font-semibold text-slate-500 mb-1"
-                  >
-                    Sort By
-                  </label>
                   <select
-                    id="filter-sort-select"
+                    aria-label="Sort catalogue"
                     value={sortBy}
-                    onChange={(e) =>
-                      setSortBy(
-                        e.target.value as 'featured' | 'price-asc' | 'price-desc' | 'title'
-                      )
-                    }
-                    className="w-full px-3 py-2 text-xs border border-slate-300 rounded-lg bg-white"
+                    onChange={(e) => setSortBy(e.target.value as CatalogSortOption)}
+                    className="px-3 py-2 text-xs bg-white border border-[#C9BFA9] rounded-md text-[#10243E]"
                   >
-                    <option value="featured">Featured First</option>
+                    <option value="featured">Sort: Featured</option>
                     <option value="price-asc">Price: Low to High</option>
                     <option value="price-desc">Price: High to Low</option>
                     <option value="title">Title: A to Z</option>
                   </select>
                 </div>
               </div>
+
+              {hasActiveFilters && (
+                <div className="flex items-center justify-between pt-3 border-t border-[#E4DCCD] text-xs">
+                  <span className="text-[#52647A]">
+                    Active filters applied ({filteredProducts.length} matching)
+                  </span>
+                  <button
+                    type="button"
+                    onClick={clearAllFilters}
+                    className="font-semibold text-[#0F6B6E] hover:underline"
+                  >
+                    Clear filters
+                  </button>
+                </div>
+              )}
             </div>
 
-            {loadingCatalog ? (
-              <div className="bg-white border border-slate-200 rounded-xl p-12 text-center text-sm text-slate-600">
-                Loading online courses...
-              </div>
-            ) : filteredProducts.length === 0 ? (
-              <div className="bg-white border border-slate-200 rounded-xl p-12 text-center space-y-3">
-                <h2 className="font-display text-lg font-bold text-[#0A192F]">
-                  No Matching Online Courses Found
-                </h2>
-                <p className="text-xs text-slate-600">
-                  Try clearing your search query or resetting the active track and price filters.
-                </p>
-                <button
-                  type="button"
-                  onClick={() => {
-                    setSearchQuery('');
-                    setSelectedCategory('All');
-                    setPriceFilter('all');
-                    setLevelFilter('all');
-                  }}
-                  className="px-4 py-2 bg-[#0A192F] text-white text-xs font-semibold rounded-lg"
-                >
-                  Reset All Filters
-                </button>
+            {/* Catalogue Results or Empty State */}
+            {filteredProducts.length === 0 ? (
+              <div className="bg-white border border-[#E4DCCD] rounded-lg p-10 sm:p-14 text-center space-y-4">
+                <BookOpen className="w-8 h-8 text-[#52647A] mx-auto" aria-hidden="true" />
+                <div className="space-y-1.5 max-w-md mx-auto">
+                  <h2 className="font-display text-xl font-semibold text-[#10243E]">
+                    No items match your current search or filters
+                  </h2>
+                  <p className="text-sm text-[#52647A] leading-relaxed">
+                    Try adjusting your search keywords, switching collections, or resetting all
+                    active filters.
+                  </p>
+                </div>
+                <div className="pt-1">
+                  <button
+                    type="button"
+                    onClick={clearAllFilters}
+                    className="px-5 py-2.5 min-h-[44px] bg-[#0F6B6E] hover:bg-[#0B5558] text-white text-sm font-semibold rounded-md transition-colors"
+                  >
+                    Clear filters
+                  </button>
+                </div>
               </div>
             ) : (
               <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
                 {filteredProducts.map(renderProductCard)}
               </div>
             )}
-          </div>
+          </section>
         )}
 
-        {/* VIEW 3: Product Details View */}
+        {/* VIEW 3: COURSE & BOOK DETAIL */}
         {activeView === 'product-detail' && selectedProduct && (
           <ProductDetailView
             product={selectedProduct}
@@ -1423,36 +1396,43 @@ export default function App() {
             lessons={lessons}
             isEntitled={entitledProductIds.has(selectedProduct.id)}
             isWishlisted={wishlistIds.includes(selectedProduct.id)}
-            onBack={() => setActiveView('catalog')}
+            progressByLessonId={progressByLessonId}
+            onBack={() => navigateTo('catalog')}
             onAddToCart={handleAddToCart}
             onBuyNow={handleBuyNow}
             onToggleWishlist={handleToggleWishlist}
-            onOpenCoursePlayer={(prodId) => {
-              setDashboardInitialCourseId(prodId);
-              setActiveView('dashboard');
-            }}
+            onOpenCoursePlayer={(productId, lessonId) =>
+              handleOpenMyLearning(productId, lessonId, 'courses')
+            }
           />
         )}
 
-        {/* VIEW 4: Cart & Cashfree INR Checkout */}
+        {/* VIEW 4: CART & CHECKOUT */}
         {activeView === 'cart' && (
           <CartCheckoutView
             cart={cart}
             products={products}
             user={user}
             savedAddresses={savedAddresses}
-            onUpdateQuantity={(productId, quantity) =>
+            onUpdateQuantity={(productId, quantity) => {
+              if (quantity <= 0) {
+                setCart((prev) => prev.filter((item) => item.productId !== productId));
+                return;
+              }
               setCart((prev) =>
                 prev.map((item) =>
                   item.productId === productId ? { ...item, quantity } : item
                 )
-              )
-            }
+              );
+            }}
             onRemoveItem={(productId) =>
               setCart((prev) => prev.filter((item) => item.productId !== productId))
             }
             onClearCart={() => setCart([])}
-            onRequireAuth={() => setAuthModalOpen(true)}
+            onRequireAuth={() => {
+              setAuthModalMode('login');
+              setAuthModalOpen(true);
+            }}
             onSaveAddress={(newAddr) => {
               const created: SavedAddressRecord = {
                 ...newAddr,
@@ -1463,14 +1443,15 @@ export default function App() {
               return created;
             }}
             onOrderCompleted={async () => {
-              await fetchCatalogFromServer();
               await fetchUserLibraryFromServer(user);
             }}
-            onNavigateCatalog={() => setActiveView('catalog')}
+            onNavigateCatalog={() => navigateTo('catalog')}
+            onOpenLearning={(courseId) => handleOpenMyLearning(courseId, undefined, 'courses')}
+            onOpenOrders={() => handleOpenMyLearning(undefined, undefined, 'orders')}
           />
         )}
 
-        {/* VIEW 5: Protected Student Dashboard */}
+        {/* VIEW 5: STUDENT LEARNING AREA (MY LEARNING) */}
         {activeView === 'dashboard' &&
           (user ? (
             <UserDashboardView
@@ -1482,7 +1463,9 @@ export default function App() {
               wishlistIds={wishlistIds}
               addresses={savedAddresses}
               progressByLessonId={progressByLessonId}
+              initialTab={dashboardInitialTab}
               initialCourseId={dashboardInitialCourseId}
+              initialLessonId={dashboardInitialLessonId}
               onUpdateProfile={(name, phone) => {
                 setUser((prev) => (prev ? { ...prev, name, phone } : null));
               }}
@@ -1492,20 +1475,11 @@ export default function App() {
                   setUser(synced);
                 }
               }}
-              onToggleLessonCompleted={(courseId, lessonId, watchedSeconds) => {
-                setProgressByLessonId((prev) => {
-                  const current = prev[lessonId];
-                  return {
-                    ...prev,
-                    [lessonId]: {
-                      lessonId,
-                      courseId,
-                      completed: !current?.completed,
-                      watchedSeconds,
-                    },
-                  };
-                });
+              onRefreshLibrary={async () => {
+                await fetchUserLibraryFromServer(user);
               }}
+              onToggleLessonCompleted={handleToggleLessonCompleted}
+              onUpdateLessonProgress={handleUpdateLessonProgress}
               onSaveAddress={(newAddr) => {
                 const created: SavedAddressRecord = {
                   ...newAddr,
@@ -1520,33 +1494,37 @@ export default function App() {
               }
               onRemoveWishlist={handleToggleWishlist}
               onAddToCart={handleAddToCart}
-              onLogout={() => {
-                handleSignOut();
+              onBrowseCatalog={() => {
+                setCollectionFilter('courses');
+                navigateTo('courses');
               }}
+              onLogout={handleSignOut}
             />
           ) : (
             <div className="max-w-xl mx-auto px-4 py-16 text-center space-y-4">
-              <h2 className="font-display text-2xl font-bold text-[#0A192F]">
-                Log In to Access Your Student Dashboard
-              </h2>
-              <p className="text-sm text-slate-600">
-                Your enrolled online courses, lesson playback progress, and order history are
-                private to your account.
-              </p>
-              <button
-                type="button"
-                onClick={() => {
-                  setAuthModalMode('login');
-                  setAuthModalOpen(true);
-                }}
-                className="px-6 py-2.5 bg-[#0A192F] text-white text-xs font-semibold rounded-lg"
-              >
-                Open Log In Modal
-              </button>
+              <div className="bg-white border border-[#E4DCCD] rounded-lg p-8 space-y-4">
+                <h1 className="font-display text-2xl font-semibold text-[#10243E]">
+                  Sign in to open My Learning
+                </h1>
+                <p className="text-sm text-[#52647A] leading-relaxed">
+                  Sign in with the account used at checkout to open your purchased courses, check
+                  order confirmation status, and access lesson recordings.
+                </p>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setAuthModalMode('login');
+                    setAuthModalOpen(true);
+                  }}
+                  className="px-6 py-2.5 min-h-[44px] bg-[#0F6B6E] hover:bg-[#0B5558] text-white text-sm font-semibold rounded-md transition-colors"
+                >
+                  Sign in to student account
+                </button>
+              </div>
             </div>
           ))}
 
-        {/* VIEW 6: Protected Admin Panel */}
+        {/* VIEW 6: ADMIN PANEL */}
         {activeView === 'admin' && (
           <AdminDashboardView
             user={user}
@@ -1555,11 +1533,11 @@ export default function App() {
             lessons={lessons}
             banners={banners}
             onRefreshCatalog={fetchCatalogFromServer}
-            onNavigateHome={() => setActiveView('home')}
+            onNavigateHome={() => navigateTo('home')}
           />
         )}
 
-        {/* VIEW 7: Static Policy Pages */}
+        {/* VIEW 7: STATIC & LEGAL POLICY PAGES */}
         {(activeView === 'about' ||
           activeView === 'contact' ||
           activeView === 'privacy' ||
@@ -1568,79 +1546,91 @@ export default function App() {
           activeView === 'cancellation') && <StaticAndGuideViews page={activeView} />}
       </main>
 
-      {/* Storefront Footer with Mandatory Compliance & Developer Attribution */}
-      <footer className="bg-[#071120] text-slate-300 border-t border-white/10 mt-16">
+      {/* Consistent Publisher Footer */}
+      <footer className="bg-[#10243E] text-slate-300 border-t border-[#1D3554] mt-16">
         <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-12 grid grid-cols-1 md:grid-cols-4 gap-8 text-xs">
           <div className="space-y-3">
-            <div className="flex items-center gap-3">
+            <div className="flex items-center gap-2.5">
               <img
                 src="/logo.png"
-                alt="Satya's Education Logo"
-                className="w-10 h-10 object-contain rounded-xl bg-white p-0.5 border border-white/20 shadow-xs"
+                alt="Satya’s Education"
+                className="w-9 h-9 object-contain rounded-md bg-white p-0.5 shrink-0"
               />
-              <span className="font-display text-lg font-bold text-white block">
+              <span className="font-display text-base font-semibold text-white">
                 {BUSINESS_COMPLIANCE_INFO.tradeName}
               </span>
             </div>
-            <p className="text-slate-400 leading-relaxed">
-              Operated by <strong>{BUSINESS_COMPLIANCE_INFO.legalName}</strong>. Online software engineering,
-              cloud architecture, and Agentic AI courses.
+            <p className="text-slate-300 leading-relaxed">
+              Operated by <strong className="text-white">{BUSINESS_COMPLIANCE_INFO.legalName}</strong>.
+              Recorded technology courses and educational books.
             </p>
-            <div className="pt-2 text-[11px] text-slate-400 space-y-1">
+            <div className="pt-1 text-[11px] text-slate-300 space-y-1">
               <p>
-                <strong className="text-slate-300">Registered Office:</strong> {BUSINESS_COMPLIANCE_INFO.registeredAddress}
+                <strong className="text-white">Registered Office:</strong>{' '}
+                {BUSINESS_COMPLIANCE_INFO.registeredAddress}
               </p>
               <p>
-                <strong className="text-slate-300">Email:</strong> {BUSINESS_COMPLIANCE_INFO.supportEmail}
+                <strong className="text-white">Email:</strong>{' '}
+                {BUSINESS_COMPLIANCE_INFO.supportEmail}
               </p>
               <p>
-                <strong className="text-slate-300">Helpline:</strong> {BUSINESS_COMPLIANCE_INFO.supportPhone} (
-                {BUSINESS_COMPLIANCE_INFO.workingHours})
+                <strong className="text-white">Helpline:</strong>{' '}
+                {BUSINESS_COMPLIANCE_INFO.supportPhone} ({BUSINESS_COMPLIANCE_INFO.workingHours})
               </p>
             </div>
           </div>
 
-          <div className="space-y-2">
-            <h3 className="font-semibold text-[#D4AF37]">Online Courses & Learning</h3>
-            <ul className="space-y-1.5">
+          <div className="space-y-2.5">
+            <h3 className="font-semibold text-white uppercase tracking-wider text-[11px]">
+              Catalogue &amp; Learning
+            </h3>
+            <ul className="space-y-2">
               <li>
                 <button
                   type="button"
-                  onClick={() => setActiveView('courses')}
-                  className="hover:text-white"
+                  onClick={() => {
+                    setCollectionFilter('courses');
+                    navigateTo('courses');
+                  }}
+                  className="hover:text-white transition-colors"
                 >
-                  Online Technology Courses
+                  Recorded Courses
                 </button>
               </li>
               <li>
                 <button
                   type="button"
-                  onClick={() => setActiveView('catalog')}
-                  className="hover:text-white"
+                  onClick={() => {
+                    setCollectionFilter('all');
+                    navigateTo('catalog');
+                  }}
+                  className="hover:text-white transition-colors"
                 >
-                  Full Course Catalog
+                  Full Catalogue
                 </button>
               </li>
               <li>
                 <button
                   type="button"
-                  onClick={() => setActiveView('dashboard')}
-                  className="hover:text-white"
+                  onClick={() => handleOpenMyLearning()}
+                  className="hover:text-white transition-colors"
                 >
-                  Student Dashboard
+                  My Learning
                 </button>
               </li>
             </ul>
           </div>
 
-          <div className="space-y-2">
-            <h3 className="font-semibold text-[#D4AF37]">Information & Policies</h3>
-            <ul className="space-y-1.5">
+          <div className="space-y-2.5">
+            <h3 className="font-semibold text-white uppercase tracking-wider text-[11px]">
+              Information &amp; Policies
+            </h3>
+            <ul className="space-y-2">
               <li>
                 <button
                   type="button"
-                  onClick={() => setActiveView('about')}
-                  className="hover:text-white"
+                  onClick={() => navigateTo('about')}
+                  className="hover:text-white transition-colors"
                 >
                   About Us
                 </button>
@@ -1648,17 +1638,17 @@ export default function App() {
               <li>
                 <button
                   type="button"
-                  onClick={() => setActiveView('contact')}
-                  className="hover:text-white"
+                  onClick={() => navigateTo('contact')}
+                  className="hover:text-white transition-colors"
                 >
-                  Contact Support & Address
+                  Contact Support &amp; Address
                 </button>
               </li>
               <li>
                 <button
                   type="button"
-                  onClick={() => setActiveView('privacy')}
-                  className="hover:text-white"
+                  onClick={() => navigateTo('privacy')}
+                  className="hover:text-white transition-colors"
                 >
                   Privacy Policy
                 </button>
@@ -1666,17 +1656,17 @@ export default function App() {
               <li>
                 <button
                   type="button"
-                  onClick={() => setActiveView('terms')}
-                  className="hover:text-white"
+                  onClick={() => navigateTo('terms')}
+                  className="hover:text-white transition-colors"
                 >
-                  Terms & Conditions
+                  Terms &amp; Conditions
                 </button>
               </li>
               <li>
                 <button
                   type="button"
-                  onClick={() => setActiveView('refund')}
-                  className="hover:text-white"
+                  onClick={() => navigateTo('refund')}
+                  className="hover:text-white transition-colors"
                 >
                   Refund Policy
                 </button>
@@ -1684,8 +1674,8 @@ export default function App() {
               <li>
                 <button
                   type="button"
-                  onClick={() => setActiveView('cancellation')}
-                  className="hover:text-white"
+                  onClick={() => navigateTo('cancellation')}
+                  className="hover:text-white transition-colors"
                 >
                   Cancellation Policy
                 </button>
@@ -1693,14 +1683,16 @@ export default function App() {
             </ul>
           </div>
 
-          <div className="space-y-2">
-            <h3 className="font-semibold text-[#D4AF37]">Administration</h3>
-            <ul className="space-y-1.5">
+          <div className="space-y-2.5">
+            <h3 className="font-semibold text-white uppercase tracking-wider text-[11px]">
+              Administration
+            </h3>
+            <ul className="space-y-2">
               <li>
                 <button
                   type="button"
-                  onClick={() => setActiveView('admin')}
-                  className="hover:text-white"
+                  onClick={() => navigateTo('admin')}
+                  className="hover:text-white transition-colors"
                 >
                   Admin Console
                 </button>
@@ -1709,73 +1701,15 @@ export default function App() {
           </div>
         </div>
 
-        <div className="border-t border-white/10 py-6 px-4 sm:px-6 lg:px-8 text-center text-xs text-slate-400 space-y-2 mobile-safe-bottom lg:pb-6">
-          <p className="text-slate-300 font-medium">
-            {BUSINESS_COMPLIANCE_INFO.operatedByStatement}
-          </p>
-          <p>© {new Date().getFullYear()} {BUSINESS_COMPLIANCE_INFO.tradeName}. All rights reserved.</p>
-          <p className="text-[11px] text-slate-400">
+        <div className="border-t border-white/10 py-6 px-4 sm:px-6 lg:px-8 text-center text-xs text-slate-300 space-y-1.5">
+          <p className="font-medium text-white">{BUSINESS_COMPLIANCE_INFO.operatedByStatement}</p>
+          <p>
+            © {new Date().getFullYear()} {BUSINESS_COMPLIANCE_INFO.tradeName}. All rights reserved.
             All prices listed in Indian Rupees (INR - ₹).
           </p>
-          <p className="font-medium text-[#D4AF37] tracking-wide pt-1">
-            WEbsite maker : Pediredla Tarunraj
-          </p>
+          <p className="text-[11px] text-slate-400 pt-1">Website maker: Pediredla Tarunraj</p>
         </div>
       </footer>
-
-      {/* Mobile & Tablet Thumb-Zone Bottom Navigation Bar */}
-      <nav
-        aria-label="Mobile Quick Navigation"
-        className="lg:hidden fixed bottom-0 inset-x-0 z-30 bg-white/95 backdrop-blur-md border-t border-slate-200 shadow-[0_-4px_16px_rgba(10,25,47,0.06)]"
-      >
-        <div className="grid grid-cols-4 h-[58px] max-w-lg mx-auto">
-          {[
-            { id: 'home' as const, label: 'Home', icon: Home },
-            { id: 'courses' as const, label: 'Courses', icon: Play },
-            { id: 'catalog' as const, label: 'Catalog', icon: LayoutGrid },
-            { id: 'cart' as const, label: 'Cart', icon: ShoppingBag },
-          ].map((tab) => {
-            const IconComp = tab.icon;
-            const isActive =
-              activeView === tab.id ||
-              (tab.id === 'courses' && activeView === 'product-detail');
-            return (
-              <button
-                key={tab.id}
-                type="button"
-                onClick={() => {
-                  if (tab.id === 'courses' || tab.id === 'catalog') {
-                    setSelectedCategory('All');
-                  }
-                  setActiveView(tab.id);
-                  setMobileMenuOpen(false);
-                  window.scrollTo({ top: 0, behavior: 'smooth' });
-                }}
-                className={`relative flex flex-col items-center justify-center gap-0.5 min-h-[48px] transition-colors ${
-                  isActive ? 'text-[#0A192F]' : 'text-slate-500 hover:text-[#0A192F]'
-                }`}
-              >
-                {isActive && (
-                  <span className="absolute top-0 inset-x-4 h-0.5 bg-[#D4AF37] rounded-full" />
-                )}
-                <span className="relative inline-flex">
-                  <IconComp
-                    className={`w-5 h-5 ${isActive ? 'text-[#0A192F]' : 'text-slate-500'}`}
-                  />
-                  {tab.id === 'cart' && totalCartItemsCount > 0 && (
-                    <span className="absolute -top-1.5 -right-2.5 min-w-[16px] h-4 px-1 rounded-full bg-[#D4AF37] text-[#0A192F] text-[10px] font-mono-tabular font-bold flex items-center justify-center">
-                      {totalCartItemsCount}
-                    </span>
-                  )}
-                </span>
-                <span className="text-[10px] font-semibold tracking-tight leading-none">
-                  {tab.label}
-                </span>
-              </button>
-            );
-          })}
-        </div>
-      </nav>
 
       {/* Authentication Modal */}
       <AuthModal
@@ -1784,7 +1718,7 @@ export default function App() {
         onClose={() => setAuthModalOpen(false)}
         onSessionAuthenticated={(session) => {
           setUser(session);
-          showToast(`Signed in as ${session.name} (${session.role})`);
+          showToast(`Signed in as ${session.name}.`);
         }}
       />
     </div>

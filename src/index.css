@@ -5,8 +5,15 @@
     --font-display: 'Fraunces', Georgia, serif;
     --font-sans: 'Plus Jakarta Sans', -apple-system, BlinkMacSystemFont, sans-serif;
     --font-mono: 'JetBrains Mono', monospace;
-    --mobile-header-height: 52px;
-    --mobile-bottom-nav-height: 58px;
+    --surface-ivory: #faf7f2;
+    --surface-paper: #f3ede2;
+    --surface-card: #ffffff;
+    --border-hairline: #e4dccd;
+    --ink-navy: #10243e;
+    --ink-body: #2c3e55;
+    --ink-muted: #52647a;
+    --accent-teal: #0f6b6e;
+    --accent-teal-hover: #0b5558;
   }
 
   html {
@@ -17,24 +24,42 @@
 
   body {
     font-family: var(--font-sans);
-    color: #0f172a;
-    background-color: #f8fafc;
+    color: var(--ink-navy);
+    background-color: var(--surface-ivory);
     overflow-x: clip;
-    -webkit-tap-highlight-color: rgba(212, 175, 55, 0.18);
+    -webkit-tap-highlight-color: rgba(15, 107, 110, 0.16);
   }
 
-  h1, h2, h3, .font-display {
+  h1,
+  h2,
+  h3,
+  .font-display {
     font-family: var(--font-display);
     text-wrap: balance;
+  }
+
+  /* High-visibility keyboard focus indicator across all interactive controls */
+  a:focus-visible,
+  button:focus-visible,
+  input:focus-visible,
+  select:focus-visible,
+  textarea:focus-visible,
+  summary:focus-visible {
+    outline: 2px solid var(--accent-teal);
+    outline-offset: 2px;
   }
 
   .font-mono-tabular {
     font-family: var(--font-mono);
     font-variant-numeric: tabular-nums;
   }
+
+  .tabular-nums {
+    font-variant-numeric: tabular-nums;
+  }
 }
 
-/* Hide horizontal scrollbar on swipeable mobile track & tab strips */
+/* Hide horizontal scrollbar on swipeable filter strips */
 .no-scrollbar {
   -ms-overflow-style: none;
   scrollbar-width: none;
@@ -43,61 +68,26 @@
   display: none;
 }
 
-/* Mobile-first responsive media queries (phones <= 640px) */
+/* Mobile-first form legibility & touch ergonomics */
 @media (max-width: 640px) {
-  /* Prevent iOS/Android auto-zoom when focusing inputs & selects */
-  input[type="text"],
-  input[type="email"],
-  input[type="password"],
-  input[type="search"],
-  input[type="number"],
-  input[type="tel"],
+  input[type='text'],
+  input[type='email'],
+  input[type='password'],
+  input[type='search'],
+  input[type='number'],
+  input[type='tel'],
   select,
   textarea {
     font-size: 16px !important;
   }
 
-  /* Touch-friendly target sizing on form controls & interactive rows */
   select,
-  input[type="search"],
-  input[type="email"],
-  input[type="text"],
-  input[type="password"] {
+  input[type='search'],
+  input[type='email'],
+  input[type='text'],
+  input[type='password'],
+  input[type='tel'] {
     min-height: 44px;
-  }
-
-  .responsive-hero-title {
-    font-size: clamp(1.75rem, 7.5vw, 2.25rem);
-    line-height: 1.15;
-  }
-
-  .mobile-safe-bottom {
-    padding-bottom: calc(var(--mobile-bottom-nav-height) + env(safe-area-inset-bottom, 0px) + 1rem);
-  }
-}
-
-/* Ultra-compact phone media query (320px - 380px screens like iPhone SE / compact Android) */
-@media (max-width: 380px) {
-  .responsive-hero-title {
-    font-size: 1.65rem;
-    line-height: 1.16;
-  }
-
-  .compact-phone-pad {
-    padding-left: 0.75rem;
-    padding-right: 0.75rem;
-  }
-}
-
-/* Tablet media query (641px - 1024px) */
-@media (min-width: 641px) and (max-width: 1024px) {
-  .responsive-hero-title {
-    font-size: clamp(2.15rem, 4.5vw, 2.75rem);
-    line-height: 1.14;
-  }
-
-  .mobile-safe-bottom {
-    padding-bottom: calc(var(--mobile-bottom-nav-height) + env(safe-area-inset-bottom, 0px) + 1.25rem);
   }
 }
 
@@ -107,7 +97,9 @@
     scroll-behavior: auto;
   }
 
-  *, *::before, *::after {
+  *,
+  *::before,
+  *::after {
     animation-duration: 0.01ms !important;
     animation-iteration-count: 1 !important;
     transition-duration: 0.01ms !important;

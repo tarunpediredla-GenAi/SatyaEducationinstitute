@@ -7,14 +7,21 @@ import {
   Truck,
   CheckCircle2,
   AlertCircle,
+  Clock,
   CreditCard,
   ArrowRight,
   RefreshCw,
+  BookOpen,
 } from 'lucide-react';
 import type { CatalogProduct } from '../utils/commerceRules';
 import type { ActiveUserSession } from './AuthModal';
 import { CoverArtwork, formatCleanTitle } from './CoverArtwork';
 import { getClientAuthHeaders } from '../utils/apiAuth';
+import {
+  classifyVerificationOutcome,
+  getProductFormatLabel,
+  type CheckoutStatusScreen,
+} from '../utils/catalogHelpers';
 
 declare global {
   interface Window {
@@ -49,6 +56,15 @@ export interface SavedAddressRecord {
   isDefault: boolean;
 }
 
+interface CheckoutOutcomeDetails {
+  status: Exclude<CheckoutStatusScreen, 'idle'>;
+  orderId?: string;
+  amountInr?: number;
+  firstCourseId?: string;
+  itemSummary?: string;
+  message: string;
+}
+
 interface CartCheckoutViewProps {
   cart: CartItemState[];
   products: CatalogProduct[];
@@ -61,6 +77,8 @@ interface CartCheckoutViewProps {
   onSaveAddress: (addr: Omit<SavedAddressRecord, 'id' | 'userId'>) => SavedAddressRecord;
   onOrderCompleted: () => Promise<void>;
   onNavigateCatalog: () => void;
+  onOpenLearning?: (courseId?: string) => void;
+  onOpenOrders?: () => void;
 }
 
 export const CartCheckoutView: React.FC<CartCheckoutViewProps> = ({
@@ -75,6 +93,8 @@ export const CartCheckoutView: React.FC<CartCheckoutViewProps> = ({
   onSaveAddress,
   onOrderCompleted,
   onNavigateCatalog,
+  onOpenLearning,
+  onOpenOrders,
 }) => {
   const [couponCode, setCouponCode] = useState('');
   const [appliedCoupon, setAppliedCoupon] = useState('');
@@ -85,21 +105,17 @@ export const CartCheckoutView: React.FC<CartCheckoutViewProps> = ({
   const [showNewAddressForm, setShowNewAddressForm] = useState(savedAddresses.length === 0);
 
   const [fullName, setFullName] = useState(user?.name || '');
-  const [phone, setPhone] = useState(user?.phone || '+91 9876543210');
+  const [phone, setPhone] = useState(user?.phone || '');
   const [line1, setLine1] = useState('');
   const [line2, setLine2] = useState('');
   const [city, setCity] = useState('');
   const [stateName, setStateName] = useState('');
   const [postalCode, setPostalCode] = useState('');
 
-  const [checkoutError, setCheckoutError] = useState<string | null>(null);
+  const [addressValidationError, setAddressValidationError] = useState<string | null>(null);
   const [checkoutLoading, setCheckoutLoading] = useState(false);
   const [pendingOrderId, setPendingOrderId] = useState<string | null>(null);
-
-  const [orderFeedback, setOrderFeedback] = useState<{
-    orderId: string;
-    message: string;
-  } | null>(null);
+  const [outcome, setOutcome] = useState<CheckoutOutcomeDetails | null>(null);
 
   const detailedItems = cart
     .map((item) => {
@@ -123,10 +139,11 @@ export const CartCheckoutView: React.FC<CartCheckoutViewProps> = ({
   const discountedSubtotal = Math.max(0, subtotalInr - discountInr);
   const shippingInr = hasPhysicalItems ? (discountedSubtotal >= 999 ? 0 : 79) : 0;
   const totalAmountInr = discountedSubtotal + shippingInr;
+  const firstCartCourseId = detailedItems.find((i) => i.product.type === 'course')?.product.id;
 
   const handleSaveNewAddress = (e: React.FormEvent) => {
     e.preventDefault();
-    setCheckoutError(null);
+    setAddressValidationError(null);
     if (
       fullName.trim().length < 2 ||
       phone.trim().length < 6 ||
@@ -135,7 +152,7 @@ export const CartCheckoutView: React.FC<CartCheckoutViewProps> = ({
       stateName.trim().length < 2 ||
       postalCode.trim().length < 4
     ) {
-      setCheckoutError(
+      setAddressValidationError(
         'Please complete all required delivery address fields (Name, Phone, Street Address, City, State, and PIN Code).'
       );
       return;
@@ -155,9 +172,13 @@ export const CartCheckoutView: React.FC<CartCheckoutViewProps> = ({
     setShowNewAddressForm(false);
   };
 
-  const verifyPaymentWithBackend = async (orderIdToVerify: string) => {
+  const verifyPaymentWithBackend = async (
+    orderIdToVerify: string,
+    snapshotAmount?: number,
+    snapshotCourseId?: string,
+    snapshotSummary?: string
+  ) => {
     setCheckoutLoading(true);
-    setCheckoutError(null);
     try {
       const authHeaders = await getClientAuthHeaders(user);
       const verifyRes = await fetch('/api/payments/cashfree/verify', {
@@ -167,33 +188,71 @@ export const CartCheckoutView: React.FC<CartCheckoutViewProps> = ({
       });
 
       const verifyData = await verifyRes.json();
-      if (!verifyRes.ok || !verifyData.verified) {
-        setCheckoutError(
-          verifyData?.error ||
-            `Order ${orderIdToVerify} is still pending payment verification with Cashfree. Content unlocks only after payment is confirmed as PAID.`
-        );
+      const classified = classifyVerificationOutcome({
+        ok: verifyRes.ok,
+        verified: verifyData?.verified,
+        cashfreeOrderStatus: verifyData?.cashfreeOrderStatus,
+      });
+
+      if (classified === 'confirmed') {
+        setPendingOrderId(null);
+        onClearCart();
+        await onOrderCompleted();
+        setOutcome({
+          status: 'confirmed',
+          orderId: verifyData.order?.id || orderIdToVerify,
+          amountInr: verifyData.order?.totalAmountInr ?? snapshotAmount ?? totalAmountInr,
+          firstCourseId: snapshotCourseId || firstCartCourseId,
+          itemSummary: verifyData.order?.itemSummary || snapshotSummary,
+          message:
+            'Your payment has been verified with Cashfree. Your purchased courses and digital items are now ready in My Learning.',
+        });
         return;
       }
 
-      setPendingOrderId(null);
-      onClearCart();
+      if (classified === 'failed') {
+        setPendingOrderId(null);
+        await onOrderCompleted();
+        setOutcome({
+          status: 'failed',
+          orderId: orderIdToVerify,
+          amountInr: snapshotAmount ?? totalAmountInr,
+          message:
+            verifyData?.error ||
+            'Payment was not completed or expired with Cashfree. Your cart items are still saved so you can try again.',
+        });
+        return;
+      }
+
+      // Pending status
+      setPendingOrderId(orderIdToVerify);
       await onOrderCompleted();
-      setOrderFeedback({
-        orderId: verifyData.order.id,
-        message: `Cashfree payment verified for Order ${verifyData.order.id}! Your enrolled online courses are now unlocked in your Student Dashboard.`,
+      setOutcome({
+        status: 'pending',
+        orderId: orderIdToVerify,
+        amountInr: snapshotAmount ?? totalAmountInr,
+        message:
+          verifyData?.error ||
+          'Cashfree has not confirmed this payment yet. Access unlocks automatically once payment is confirmed.',
       });
     } catch (err) {
-      setCheckoutError(
-        err instanceof Error ? err.message : 'Network error verifying payment with server.'
-      );
+      setOutcome({
+        status: 'pending',
+        orderId: orderIdToVerify,
+        amountInr: snapshotAmount ?? totalAmountInr,
+        message:
+          err instanceof Error
+            ? `We could not verify payment right now (${err.message}). Please re-check status below or review your order in My Learning → Orders.`
+            : 'Network interruption while checking payment status. You can re-check below or view status in My Learning → Orders.',
+      });
     } finally {
       setCheckoutLoading(false);
     }
   };
 
   const handlePlaceOrder = async () => {
-    setCheckoutError(null);
-    setOrderFeedback(null);
+    setAddressValidationError(null);
+    setOutcome(null);
 
     if (!user) {
       onRequireAuth();
@@ -210,22 +269,28 @@ export const CartCheckoutView: React.FC<CartCheckoutViewProps> = ({
       ) {
         resolvedAddress = onSaveAddress({
           fullName: fullName.trim(),
-          phone: phone.trim() || '+91 9876543210',
+          phone: phone.trim() || user.phone || '9876543210',
           line1: line1.trim(),
           line2: line2.trim(),
           city: city.trim(),
-          state: stateName.trim() || 'Telangana',
+          state: stateName.trim() || 'Andhra Pradesh',
           postalCode: postalCode.trim(),
           isDefault: true,
         });
         setSelectedAddressId(resolvedAddress.id);
       } else {
-        setCheckoutError(
-          'Your cart includes a physical book. Please select or save a valid Indian delivery address before placing your order.'
+        setAddressValidationError(
+          'Your cart includes a physical book. Please save a complete Indian delivery address before continuing to payment.'
         );
         return;
       }
     }
+
+    const orderSnapshotAmount = totalAmountInr;
+    const orderSnapshotCourseId = firstCartCourseId;
+    const orderSnapshotSummary = detailedItems
+      .map((i) => `${formatCleanTitle(i.product.title)} (x${i.quantity})`)
+      .join(', ');
 
     setCheckoutLoading(true);
     try {
@@ -260,7 +325,6 @@ export const CartCheckoutView: React.FC<CartCheckoutViewProps> = ({
       const confirmedSessionId =
         typeof data?.paymentSessionId === 'string' ? data.paymentSessionId.trim() : '';
 
-      // Only allow checkout or verification if BOTH payment_session_id and cf_order_id were saved
       if (
         !response.ok ||
         data?.checkoutInitialized === false ||
@@ -270,10 +334,13 @@ export const CartCheckoutView: React.FC<CartCheckoutViewProps> = ({
       ) {
         setPendingOrderId(null);
         await onOrderCompleted();
-        setCheckoutError(
-          data?.error ||
-            'Could not initialize Cashfree checkout session (missing payment_session_id or cf_order_id).'
-        );
+        setOutcome({
+          status: 'failed',
+          amountInr: orderSnapshotAmount,
+          message:
+            data?.error ||
+            'Could not start Cashfree checkout session. Please verify gateway settings or try again.',
+        });
         return;
       }
 
@@ -281,9 +348,13 @@ export const CartCheckoutView: React.FC<CartCheckoutViewProps> = ({
 
       // Step 2: Launch Official Cashfree v3 Modal Checkout
       if (typeof window.Cashfree !== 'function') {
-        setCheckoutError(
-          'Cashfree Checkout SDK is not loaded. Please check your internet connection and refresh.'
-        );
+        setOutcome({
+          status: 'failed',
+          orderId: confirmedOrderId,
+          amountInr: orderSnapshotAmount,
+          message:
+            'Cashfree Checkout SDK did not load in the browser. Please check your connection and refresh.',
+        });
         return;
       }
 
@@ -298,164 +369,353 @@ export const CartCheckoutView: React.FC<CartCheckoutViewProps> = ({
 
       if (checkoutResult?.error) {
         await onOrderCompleted();
-        setCheckoutError(
-          checkoutResult.error.message ||
-            `Payment was not completed for Order ${confirmedOrderId}. Order status remains pending.`
-        );
+        setOutcome({
+          status: 'pending',
+          orderId: confirmedOrderId,
+          amountInr: orderSnapshotAmount,
+          message:
+            checkoutResult.error.message ||
+            `Payment window closed before confirmation for Order ${confirmedOrderId}. If money was debited, re-check payment status below or visit My Learning → Orders.`,
+        });
         return;
       }
 
       // Step 3: Independently Verify Payment Status on Backend with Cashfree Server API
-      await verifyPaymentWithBackend(confirmedOrderId);
-    } catch (err) {
-      setCheckoutError(
-        err instanceof Error ? err.message : 'Network error during checkout.'
+      await verifyPaymentWithBackend(
+        confirmedOrderId,
+        orderSnapshotAmount,
+        orderSnapshotCourseId,
+        orderSnapshotSummary
       );
+    } catch (err) {
+      setOutcome({
+        status: 'failed',
+        amountInr: orderSnapshotAmount,
+        message:
+          err instanceof Error
+            ? err.message
+            : 'Network error while connecting to the payment service.',
+      });
     } finally {
       setCheckoutLoading(false);
     }
   };
 
   return (
-    <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-8">
-      <div className="mb-6">
-        <p className="text-xs font-mono-tabular text-[#B48A1E]">
-          CASHFREE INR CHECKOUT · SERVER-VERIFIED FULFILLMENT
-        </p>
-        <h1 className="font-display text-2xl sm:text-3xl font-bold text-[#0A192F] mt-1">
-          Shopping Cart & Checkout
+    <div className="max-w-6xl mx-auto px-4 sm:px-6 lg:px-8 py-6 sm:py-10">
+      <div className="mb-8 border-b border-[#E4DCCD] pb-5">
+        <h1 className="font-display text-2xl sm:text-3xl font-semibold text-[#10243E]">
+          Cart & checkout
         </h1>
+        <p className="text-sm text-[#52647A] mt-1">
+          Review your items and complete payment in Indian Rupees (₹) via Cashfree.
+        </p>
       </div>
 
-      {orderFeedback && (
-        <div
+      {/* DISTINCT STATUS SCREEN 1: PAYMENT CONFIRMED */}
+      {outcome?.status === 'confirmed' && (
+        <section
           role="status"
-          className="mb-6 p-5 rounded-xl border bg-emerald-50 border-emerald-200 text-emerald-950 flex flex-col sm:flex-row sm:items-center justify-between gap-4"
+          aria-labelledby="payment-confirmed-heading"
+          className="mb-8 bg-white border border-[#A7F3D0] rounded-xl p-6 sm:p-8 space-y-5"
         >
-          <div className="flex items-start gap-3">
-            <CheckCircle2 className="w-5 h-5 text-emerald-700 shrink-0 mt-0.5" />
-            <div>
-              <h3 className="text-sm font-bold">Cashfree Payment Verified — Access Granted</h3>
-              <p className="text-xs mt-1 leading-relaxed">{orderFeedback.message}</p>
+          <div className="flex items-start gap-3.5">
+            <div className="w-10 h-10 rounded-full bg-[#ECFDF5] text-[#166534] flex items-center justify-center shrink-0">
+              <CheckCircle2 className="w-5 h-5" />
+            </div>
+            <div className="space-y-1.5">
+              <p className="text-xs font-semibold text-[#166534]">Payment confirmed</p>
+              <h2
+                id="payment-confirmed-heading"
+                className="font-display text-xl sm:text-2xl font-semibold text-[#10243E]"
+              >
+                Order {outcome.orderId} is confirmed
+              </h2>
+              <p className="text-sm text-[#2C3E55] leading-relaxed">{outcome.message}</p>
             </div>
           </div>
-        </div>
+
+          <dl className="grid grid-cols-1 sm:grid-cols-3 gap-4 p-4 rounded-lg bg-[#FAF7F2] border border-[#E4DCCD] text-xs">
+            <div>
+              <dt className="text-[#52647A]">Order reference</dt>
+              <dd className="font-mono-tabular font-semibold text-[#10243E] mt-0.5">
+                {outcome.orderId}
+              </dd>
+            </div>
+            {typeof outcome.amountInr === 'number' && (
+              <div>
+                <dt className="text-[#52647A]">Amount paid</dt>
+                <dd className="font-mono-tabular font-semibold text-[#10243E] mt-0.5">
+                  ₹{outcome.amountInr.toLocaleString('en-IN')}
+                </dd>
+              </div>
+            )}
+            {outcome.itemSummary && (
+              <div>
+                <dt className="text-[#52647A]">Items</dt>
+                <dd className="font-medium text-[#10243E] mt-0.5">{outcome.itemSummary}</dd>
+              </div>
+            )}
+          </dl>
+
+          <div className="flex flex-wrap gap-3">
+            {onOpenLearning && (
+              <button
+                type="button"
+                onClick={() => onOpenLearning(outcome.firstCourseId)}
+                className="min-h-[44px] px-5 py-2.5 bg-[#0F6B6E] hover:bg-[#0B5558] text-white text-sm font-semibold rounded-lg transition-colors inline-flex items-center gap-2"
+              >
+                <BookOpen className="w-4 h-4" />
+                <span>{outcome.firstCourseId ? 'Open course' : 'Go to My Learning'}</span>
+              </button>
+            )}
+            {onOpenOrders && (
+              <button
+                type="button"
+                onClick={onOpenOrders}
+                className="min-h-[44px] px-5 py-2.5 bg-white hover:bg-[#F3EDE2] text-[#10243E] border border-[#C9BFA9] text-sm font-semibold rounded-lg transition-colors"
+              >
+                View order
+              </button>
+            )}
+          </div>
+        </section>
+      )}
+
+      {/* DISTINCT STATUS SCREEN 2: PAYMENT PENDING */}
+      {outcome?.status === 'pending' && (
+        <section
+          role="status"
+          aria-labelledby="payment-pending-heading"
+          className="mb-8 bg-[#FFFBEB] border border-[#FDE68A] rounded-xl p-6 space-y-4"
+        >
+          <div className="flex items-start gap-3">
+            <Clock className="w-5 h-5 text-[#92400E] shrink-0 mt-0.5" />
+            <div className="space-y-1.5">
+              <p className="text-xs font-semibold text-[#92400E]">Payment pending confirmation</p>
+              <h2
+                id="payment-pending-heading"
+                className="font-display text-xl font-semibold text-[#10243E]"
+              >
+                Waiting for Cashfree confirmation
+                {outcome.orderId ? ` (${outcome.orderId})` : ''}
+              </h2>
+              <p className="text-sm text-[#2C3E55] leading-relaxed">{outcome.message}</p>
+              <p className="text-xs text-[#92400E] leading-relaxed pt-1">
+                Where to check later: Sign in and open <strong>My Learning → Orders</strong> to view live payment status for this order. Course access unlocks automatically once Cashfree marks the payment as paid.
+              </p>
+            </div>
+          </div>
+
+          <div className="flex flex-wrap gap-3">
+            {pendingOrderId && (
+              <button
+                type="button"
+                disabled={checkoutLoading}
+                onClick={() => verifyPaymentWithBackend(pendingOrderId, outcome.amountInr)}
+                className="min-h-[44px] px-4 py-2.5 bg-[#0F6B6E] hover:bg-[#0B5558] text-white text-xs sm:text-sm font-semibold rounded-lg transition-colors inline-flex items-center gap-2 disabled:opacity-60"
+              >
+                <RefreshCw className="w-4 h-4" />
+                <span>Re-check payment status</span>
+              </button>
+            )}
+            {onOpenOrders && (
+              <button
+                type="button"
+                onClick={onOpenOrders}
+                className="min-h-[44px] px-4 py-2.5 bg-white hover:bg-[#FEF3C7] text-[#10243E] border border-[#D9B86C] text-xs sm:text-sm font-semibold rounded-lg transition-colors"
+              >
+                Check in My Orders
+              </button>
+            )}
+          </div>
+        </section>
+      )}
+
+      {/* DISTINCT STATUS SCREEN 3: PAYMENT FAILED */}
+      {outcome?.status === 'failed' && (
+        <section
+          role="alert"
+          aria-labelledby="payment-failed-heading"
+          className="mb-8 bg-[#FEF2F2] border border-[#FECACA] rounded-xl p-6 space-y-4"
+        >
+          <div className="flex items-start gap-3">
+            <AlertCircle className="w-5 h-5 text-[#991B1B] shrink-0 mt-0.5" />
+            <div className="space-y-1.5">
+              <p className="text-xs font-semibold text-[#991B1B]">Payment unsuccessful</p>
+              <h2
+                id="payment-failed-heading"
+                className="font-display text-xl font-semibold text-[#10243E]"
+              >
+                We could not complete your payment
+              </h2>
+              <p className="text-sm text-[#7F1D1D] leading-relaxed">{outcome.message}</p>
+              <p className="text-xs text-[#7F1D1D]">
+                Your selected items remain in your cart below. No access has been granted for an unpaid order.
+              </p>
+            </div>
+          </div>
+
+          {detailedItems.length > 0 && (
+            <div className="flex flex-wrap gap-3">
+              <button
+                type="button"
+                disabled={checkoutLoading}
+                onClick={handlePlaceOrder}
+                className="min-h-[44px] px-4 py-2.5 bg-[#0F6B6E] hover:bg-[#0B5558] text-white text-xs sm:text-sm font-semibold rounded-lg transition-colors disabled:opacity-60"
+              >
+                Try payment again
+              </button>
+              {onOpenOrders && (
+                <button
+                  type="button"
+                  onClick={onOpenOrders}
+                  className="min-h-[44px] px-4 py-2.5 bg-white hover:bg-[#FEE2E2] text-[#991B1B] border border-[#FCA5A5] text-xs sm:text-sm font-semibold rounded-lg transition-colors"
+                >
+                  View order history
+                </button>
+              )}
+            </div>
+          )}
+        </section>
       )}
 
       {detailedItems.length === 0 ? (
-        <div className="bg-white border border-slate-200 rounded-xl p-12 text-center max-w-xl mx-auto">
-          <h2 className="font-display text-xl font-bold text-[#0A192F]">Your Cart is Empty</h2>
-          <p className="text-sm text-slate-600 mt-2 mb-6">
-            Explore our recorded online technology courses in Python, Django, React, AWS Cloud, and Agentic AI.
-          </p>
-          <button
-            type="button"
-            onClick={onNavigateCatalog}
-            className="px-5 py-2.5 bg-[#0A192F] text-white text-sm font-semibold rounded-lg hover:bg-slate-800 transition-colors inline-flex items-center gap-2"
-          >
-            <span>Browse Online Courses</span>
-            <ArrowRight className="w-4 h-4 text-[#D4AF37]" />
-          </button>
-        </div>
+        outcome?.status === 'confirmed' ? null : (
+          <div className="bg-white border border-[#E4DCCD] rounded-xl p-10 sm:p-12 text-center max-w-xl mx-auto space-y-4">
+            <h2 className="font-display text-xl font-semibold text-[#10243E]">
+              Your cart is empty
+            </h2>
+            <p className="text-sm text-[#52647A] leading-relaxed">
+              Browse the catalogue to add recorded technology courses or educational books to your cart.
+            </p>
+            <div>
+              <button
+                type="button"
+                onClick={onNavigateCatalog}
+                className="min-h-[44px] px-5 py-2.5 bg-[#0F6B6E] hover:bg-[#0B5558] text-white text-sm font-semibold rounded-lg transition-colors inline-flex items-center gap-2"
+              >
+                <span>Browse catalogue</span>
+                <ArrowRight className="w-4 h-4" />
+              </button>
+            </div>
+          </div>
+        )
       ) : (
-        <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 lg:gap-8 items-start">
-          {/* Left 7 columns: Cart Items + Delivery Address */}
+        <div className="grid grid-cols-1 lg:grid-cols-12 gap-8 items-start">
+          {/* Left 7 columns: Cart Items + Delivery Address (only if physical items) */}
           <div className="lg:col-span-7 space-y-6">
-            <div className="bg-white border border-slate-200 rounded-xl divide-y divide-slate-200">
-              {detailedItems.map(({ product, quantity, lineTotalInr, requiresShipping }) => (
-                <div
-                  key={product.id}
-                  className="p-4 sm:p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-3 sm:gap-4"
-                >
-                  <div className="flex items-start gap-3 sm:gap-4 min-w-0">
-                    <div className="w-24 aspect-4/3 rounded-lg overflow-hidden border border-slate-200 shrink-0 hidden sm:block">
-                      <CoverArtwork product={product} className="w-full h-full" />
-                    </div>
-                    <div className="space-y-1 min-w-0">
-                      <div className="text-xs text-slate-500">
-                        <span>{product.category}</span>
-                        <span aria-hidden="true"> · </span>
-                        <span>
-                          {requiresShipping ? 'Physical Delivery Required' : 'Instant Digital Access'}
-                        </span>
-                      </div>
-                      <h3 className="text-sm sm:text-base font-bold text-[#0A192F] leading-snug">
-                        {formatCleanTitle(product.title)}
-                      </h3>
-                      <p className="text-xs text-slate-500">
-                        Unit Price: ₹{product.priceInr.toLocaleString('en-IN')} · {product.coverType}
-                      </p>
-                    </div>
-                  </div>
-
-                  <div className="flex items-center justify-between sm:justify-end gap-3 sm:gap-4 shrink-0 pt-2 sm:pt-0 border-t border-slate-100 sm:border-t-0">
-                    {product.format !== 'recorded_course' ? (
-                      <div className="flex items-center border border-slate-300 rounded-lg">
-                        <button
-                          type="button"
-                          aria-label={`Decrease quantity for ${product.title}`}
-                          onClick={() => onUpdateQuantity(product.id, Math.max(1, quantity - 1))}
-                          className="p-2.5 text-slate-600 hover:text-slate-900"
-                        >
-                          <Minus className="w-3.5 h-3.5" />
-                        </button>
-                        <span className="px-3 text-xs font-mono-tabular font-semibold">
-                          {quantity}
-                        </span>
-                        <button
-                          type="button"
-                          aria-label={`Increase quantity for ${product.title}`}
-                          onClick={() =>
-                            onUpdateQuantity(product.id, Math.min(product.stock, quantity + 1))
-                          }
-                          className="p-2.5 text-slate-600 hover:text-slate-900"
-                        >
-                          <Plus className="w-3.5 h-3.5" />
-                        </button>
-                      </div>
-                    ) : (
-                      <span className="text-xs text-slate-500">1 Course License</span>
-                    )}
-
-                    <div className="flex items-center gap-2 sm:gap-3">
-                      <span className="font-mono-tabular text-base font-bold text-[#0A192F] min-w-[76px] text-right">
-                        ₹{lineTotalInr.toLocaleString('en-IN')}
-                      </span>
-
-                      <button
-                        type="button"
-                        aria-label={`Remove ${product.title} from cart`}
-                        onClick={() => onRemoveItem(product.id)}
-                        className="min-w-[40px] min-h-[40px] flex items-center justify-center rounded-lg text-slate-400 hover:text-red-600 hover:bg-red-50 transition-colors"
+            <div className="bg-white border border-[#E4DCCD] rounded-xl divide-y divide-[#EFE9DC]">
+              {detailedItems.map(({ product, quantity, lineTotalInr, requiresShipping }) => {
+                const isCourse = product.type === 'course';
+                const cleanTitle = formatCleanTitle(product.title);
+                return (
+                  <div
+                    key={product.id}
+                    className="p-4 sm:p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4"
+                  >
+                    <div className="flex items-start gap-4 min-w-0">
+                      <div
+                        className={`rounded-lg overflow-hidden border border-[#E4DCCD] shrink-0 hidden sm:block ${
+                          isCourse ? 'w-28 aspect-[16/10]' : 'w-16 aspect-[3/4]'
+                        }`}
                       >
-                        <Trash2 className="w-4 h-4" />
-                      </button>
+                        <CoverArtwork product={product} compact className="w-full h-full" />
+                      </div>
+                      <div className="space-y-1 min-w-0">
+                        <p className="text-xs text-[#52647A]">
+                          <span>{product.category}</span>
+                          <span aria-hidden="true"> · </span>
+                          <span>{getProductFormatLabel(product)}</span>
+                        </p>
+                        <h3 className="text-sm sm:text-base font-semibold text-[#10243E] leading-snug">
+                          {cleanTitle}
+                        </h3>
+                        <p className="text-xs text-[#52647A]">
+                          {product.authorOrInstructor} ·{' '}
+                          {requiresShipping ? 'Physical delivery' : 'Online access in My Learning'}
+                        </p>
+                      </div>
+                    </div>
+
+                    <div className="flex items-center justify-between sm:justify-end gap-4 shrink-0 pt-3 sm:pt-0 border-t border-[#EFE9DC] sm:border-t-0">
+                      {product.format !== 'recorded_course' ? (
+                        <div className="flex items-center border border-[#C9BFA9] rounded-lg bg-[#FAF7F2]">
+                          <button
+                            type="button"
+                            aria-label={`Decrease quantity for ${cleanTitle}`}
+                            onClick={() => onUpdateQuantity(product.id, Math.max(1, quantity - 1))}
+                            className="w-10 h-10 flex items-center justify-center text-[#2C3E55] hover:text-[#10243E]"
+                          >
+                            <Minus className="w-3.5 h-3.5" />
+                          </button>
+                          <span className="px-2.5 text-xs font-mono-tabular font-semibold text-[#10243E]">
+                            {quantity}
+                          </span>
+                          <button
+                            type="button"
+                            aria-label={`Increase quantity for ${cleanTitle}`}
+                            onClick={() =>
+                              onUpdateQuantity(product.id, Math.min(product.stock, quantity + 1))
+                            }
+                            className="w-10 h-10 flex items-center justify-center text-[#2C3E55] hover:text-[#10243E]"
+                          >
+                            <Plus className="w-3.5 h-3.5" />
+                          </button>
+                        </div>
+                      ) : (
+                        <span className="text-xs text-[#52647A]">1 learner license</span>
+                      )}
+
+                      <div className="flex items-center gap-2">
+                        <span className="font-mono-tabular text-base font-semibold text-[#10243E] min-w-[80px] text-right">
+                          ₹{lineTotalInr.toLocaleString('en-IN')}
+                        </span>
+
+                        <button
+                          type="button"
+                          aria-label={`Remove ${cleanTitle} from cart`}
+                          onClick={() => onRemoveItem(product.id)}
+                          className="w-10 h-10 flex items-center justify-center rounded-lg text-[#52647A] hover:text-[#991B1B] hover:bg-[#FEF2F2] transition-colors"
+                        >
+                          <Trash2 className="w-4 h-4" />
+                        </button>
+                      </div>
                     </div>
                   </div>
-                </div>
-              ))}
+                );
+              })}
             </div>
 
             {/* Physical Book Delivery Address Section */}
             {hasPhysicalItems && (
-              <div className="bg-white border border-slate-200 rounded-xl p-6 space-y-4">
-                <div className="flex items-center justify-between">
+              <div className="bg-white border border-[#E4DCCD] rounded-xl p-5 sm:p-6 space-y-4">
+                <div className="flex flex-wrap items-center justify-between gap-2">
                   <div className="flex items-center gap-2">
-                    <Truck className="w-5 h-5 text-[#B48A1E]" />
-                    <h2 className="font-display text-lg font-bold text-[#0A192F]">
-                      Delivery Address for Physical Books
+                    <Truck className="w-5 h-5 text-[#0F6B6E]" />
+                    <h2 className="font-display text-lg font-semibold text-[#10243E]">
+                      Delivery address
                     </h2>
                   </div>
                   {savedAddresses.length > 0 && (
                     <button
                       type="button"
                       onClick={() => setShowNewAddressForm(!showNewAddressForm)}
-                      className="text-xs font-semibold text-[#0A192F] underline"
+                      className="text-xs font-semibold text-[#0F6B6E] hover:underline"
                     >
-                      {showNewAddressForm ? 'Use Saved Address' : '+ Add New Address'}
+                      {showNewAddressForm ? 'Use saved address' : 'Add new address'}
                     </button>
                   )}
                 </div>
+
+                {addressValidationError && (
+                  <div
+                    role="alert"
+                    className="p-3 rounded-lg bg-[#FEF2F2] border border-[#FECACA] text-xs text-[#991B1B]"
+                  >
+                    {addressValidationError}
+                  </div>
+                )}
 
                 {savedAddresses.length > 0 && !showNewAddressForm && (
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
@@ -464,12 +724,14 @@ export const CartCheckoutView: React.FC<CartCheckoutViewProps> = ({
                         key={addr.id}
                         className={`p-4 rounded-lg border cursor-pointer transition-colors block ${
                           selectedAddressId === addr.id
-                            ? 'border-[#0A192F] bg-slate-50'
-                            : 'border-slate-200 hover:border-slate-300'
+                            ? 'border-[#0F6B6E] bg-[#E6F3F3]/35'
+                            : 'border-[#E4DCCD] hover:border-[#C9BFA9]'
                         }`}
                       >
                         <div className="flex items-center justify-between mb-1">
-                          <span className="text-xs font-bold text-[#0A192F]">{addr.fullName}</span>
+                          <span className="text-xs font-semibold text-[#10243E]">
+                            {addr.fullName}
+                          </span>
                           <input
                             type="radio"
                             name="deliveryAddress"
@@ -477,15 +739,15 @@ export const CartCheckoutView: React.FC<CartCheckoutViewProps> = ({
                             onChange={() => setSelectedAddressId(addr.id)}
                           />
                         </div>
-                        <p className="text-xs text-slate-600">
+                        <p className="text-xs text-[#2C3E55]">
                           {addr.line1}
                           {addr.line2 ? `, ${addr.line2}` : ''}
                         </p>
-                        <p className="text-xs text-slate-600">
+                        <p className="text-xs text-[#2C3E55]">
                           {addr.city}, {addr.state} - {addr.postalCode}
                         </p>
-                        <p className="text-xs text-slate-500 mt-1 font-mono-tabular">
-                          Phone: {addr.phone}
+                        <p className="text-xs text-[#52647A] mt-1 font-mono-tabular">
+                          {addr.phone}
                         </p>
                       </label>
                     ))}
@@ -493,76 +755,79 @@ export const CartCheckoutView: React.FC<CartCheckoutViewProps> = ({
                 )}
 
                 {(showNewAddressForm || savedAddresses.length === 0) && (
-                  <form onSubmit={handleSaveNewAddress} className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                  <form
+                    onSubmit={handleSaveNewAddress}
+                    className="grid grid-cols-1 sm:grid-cols-2 gap-4"
+                  >
                     <div>
                       <label
                         htmlFor="ship-fullname"
-                        className="block text-xs font-semibold text-slate-700 mb-1"
+                        className="block text-xs font-semibold text-[#10243E] mb-1.5"
                       >
-                        Recipient Full Name
+                        Recipient full name
                       </label>
                       <input
                         id="ship-fullname"
                         type="text"
                         value={fullName}
                         onChange={(e) => setFullName(e.target.value)}
-                        placeholder="e.g. Ananya Rao"
-                        className="w-full px-3 py-2 text-sm border border-slate-300 rounded-lg"
+                        placeholder="Full name"
+                        className="w-full px-3 py-2 text-sm bg-white border border-[#C9BFA9] rounded-lg"
                       />
                     </div>
                     <div>
                       <label
                         htmlFor="ship-phone"
-                        className="block text-xs font-semibold text-slate-700 mb-1"
+                        className="block text-xs font-semibold text-[#10243E] mb-1.5"
                       >
-                        Mobile Number (10 digits)
+                        Mobile number
                       </label>
                       <input
                         id="ship-phone"
-                        type="text"
+                        type="tel"
                         value={phone}
                         onChange={(e) => setPhone(e.target.value)}
                         placeholder="+91 9876543210"
-                        className="w-full px-3 py-2 text-sm border border-slate-300 rounded-lg"
+                        className="w-full px-3 py-2 text-sm bg-white border border-[#C9BFA9] rounded-lg"
                       />
                     </div>
                     <div className="sm:col-span-2">
                       <label
                         htmlFor="ship-line1"
-                        className="block text-xs font-semibold text-slate-700 mb-1"
+                        className="block text-xs font-semibold text-[#10243E] mb-1.5"
                       >
-                        Flat / House No., Building, Street Address
+                        Street address
                       </label>
                       <input
                         id="ship-line1"
                         type="text"
                         value={line1}
                         onChange={(e) => setLine1(e.target.value)}
-                        placeholder="Plot 42, Madhapur Main Road"
-                        className="w-full px-3 py-2 text-sm border border-slate-300 rounded-lg"
+                        placeholder="House no., building, street"
+                        className="w-full px-3 py-2 text-sm bg-white border border-[#C9BFA9] rounded-lg"
                       />
                     </div>
                     <div>
                       <label
                         htmlFor="ship-city"
-                        className="block text-xs font-semibold text-slate-700 mb-1"
+                        className="block text-xs font-semibold text-[#10243E] mb-1.5"
                       >
-                        City / Town
+                        City
                       </label>
                       <input
                         id="ship-city"
                         type="text"
                         value={city}
                         onChange={(e) => setCity(e.target.value)}
-                        placeholder="Hyderabad"
-                        className="w-full px-3 py-2 text-sm border border-slate-300 rounded-lg"
+                        placeholder="Visakhapatnam"
+                        className="w-full px-3 py-2 text-sm bg-white border border-[#C9BFA9] rounded-lg"
                       />
                     </div>
-                    <div className="grid grid-cols-2 gap-2">
+                    <div className="grid grid-cols-2 gap-3">
                       <div>
                         <label
                           htmlFor="ship-state"
-                          className="block text-xs font-semibold text-slate-700 mb-1"
+                          className="block text-xs font-semibold text-[#10243E] mb-1.5"
                         >
                           State
                         </label>
@@ -571,33 +836,33 @@ export const CartCheckoutView: React.FC<CartCheckoutViewProps> = ({
                           type="text"
                           value={stateName}
                           onChange={(e) => setStateName(e.target.value)}
-                          placeholder="Telangana"
-                          className="w-full px-3 py-2 text-sm border border-slate-300 rounded-lg"
+                          placeholder="Andhra Pradesh"
+                          className="w-full px-3 py-2 text-sm bg-white border border-[#C9BFA9] rounded-lg"
                         />
                       </div>
                       <div>
                         <label
                           htmlFor="ship-pin"
-                          className="block text-xs font-semibold text-slate-700 mb-1"
+                          className="block text-xs font-semibold text-[#10243E] mb-1.5"
                         >
-                          PIN Code
+                          PIN code
                         </label>
                         <input
                           id="ship-pin"
                           type="text"
                           value={postalCode}
                           onChange={(e) => setPostalCode(e.target.value)}
-                          placeholder="500081"
-                          className="w-full px-3 py-2 text-sm border border-slate-300 rounded-lg"
+                          placeholder="530048"
+                          className="w-full px-3 py-2 text-sm bg-white border border-[#C9BFA9] rounded-lg"
                         />
                       </div>
                     </div>
                     <div className="sm:col-span-2">
                       <button
                         type="submit"
-                        className="px-4 py-2 bg-slate-900 text-white text-xs font-semibold rounded-lg hover:bg-slate-800"
+                        className="min-h-[42px] px-4 py-2 bg-[#10243E] text-white text-xs font-semibold rounded-lg hover:bg-[#1B365D]"
                       >
-                        Save Delivery Address
+                        Save address
                       </button>
                     </div>
                   </form>
@@ -606,38 +871,53 @@ export const CartCheckoutView: React.FC<CartCheckoutViewProps> = ({
             )}
           </div>
 
-          {/* Right 5 columns: Order Summary & Cashfree Checkout Button */}
-          <div className="lg:col-span-5 bg-white border border-slate-200 rounded-xl p-4 sm:p-6 space-y-5">
-            <h2 className="font-display text-xl font-bold text-[#0A192F]">
-              Order Summary (INR)
+          {/* Right 5 columns: Cohesive Order Summary + Final Amount in ₹ + Payment Action */}
+          <aside className="lg:col-span-5 lg:sticky lg:top-24 bg-white border border-[#E4DCCD] rounded-xl p-5 sm:p-6 space-y-5">
+            <h2 className="font-display text-xl font-semibold text-[#10243E]">
+              Order summary
             </h2>
+
+            {/* Item recap */}
+            <ul className="space-y-2 text-xs text-[#2C3E55] border-b border-[#EFE9DC] pb-4">
+              {detailedItems.map(({ product, quantity, lineTotalInr }) => (
+                <li key={product.id} className="flex items-start justify-between gap-3">
+                  <span className="leading-snug">
+                    {formatCleanTitle(product.title)}
+                    {quantity > 1 ? ` × ${quantity}` : ''}
+                  </span>
+                  <span className="font-mono-tabular font-semibold text-[#10243E] shrink-0">
+                    ₹{lineTotalInr.toLocaleString('en-IN')}
+                  </span>
+                </li>
+              ))}
+            </ul>
 
             {/* Coupon Code Input */}
             <div className="flex gap-2">
               <label htmlFor="coupon-input" className="sr-only">
-                Coupon Code
+                Coupon code
               </label>
               <input
                 id="coupon-input"
                 type="text"
                 value={couponCode}
                 onChange={(e) => setCouponCode(e.target.value)}
-                placeholder="Coupon (SATYA20)"
-                className="min-w-0 flex-1 px-3 py-2 text-xs border border-slate-300 rounded-lg uppercase font-mono-tabular"
+                placeholder="Have a coupon code?"
+                className="min-w-0 flex-1 px-3 py-2 text-xs bg-[#FAF7F2] border border-[#C9BFA9] rounded-lg uppercase font-mono-tabular text-[#10243E]"
               />
               <button
                 type="button"
                 onClick={() => setAppliedCoupon(couponCode.trim().toUpperCase())}
-                className="px-4 py-2 min-h-[44px] sm:min-h-0 bg-slate-100 text-slate-800 text-xs font-semibold rounded-lg hover:bg-slate-200 shrink-0"
+                className="px-4 py-2 min-h-[42px] bg-[#F3EDE2] hover:bg-[#E7DEC9] text-[#10243E] text-xs font-semibold rounded-lg shrink-0 transition-colors"
               >
                 Apply
               </button>
             </div>
 
-            {/* Preferred Payment Mode Indicator */}
-            <div className="space-y-2 pt-2 border-t border-slate-200">
-              <span className="block text-xs font-semibold text-slate-700">
-                Cashfree Payment Options (UPI, Cards, NetBanking)
+            {/* Preferred Payment Mode Selector */}
+            <div className="space-y-2 pt-3 border-t border-[#EFE9DC]">
+              <span className="block text-xs font-semibold text-[#10243E]">
+                Payment method (via Cashfree)
               </span>
               <div className="grid grid-cols-3 gap-2">
                 {(
@@ -651,10 +931,10 @@ export const CartCheckoutView: React.FC<CartCheckoutViewProps> = ({
                     key={pm.id}
                     type="button"
                     onClick={() => setPaymentMethod(pm.id)}
-                    className={`py-2.5 sm:py-2 px-2 sm:px-3 min-h-[44px] sm:min-h-0 rounded-lg text-xs font-semibold border transition-colors whitespace-nowrap ${
+                    className={`min-h-[42px] py-2 px-2 rounded-lg text-xs font-semibold border transition-colors whitespace-nowrap ${
                       paymentMethod === pm.id
-                        ? 'bg-[#0A192F] text-white border-[#0A192F]'
-                        : 'bg-slate-50 text-slate-700 border-slate-200 hover:bg-slate-100'
+                        ? 'bg-[#10243E] text-white border-[#10243E]'
+                        : 'bg-[#FAF7F2] text-[#2C3E55] border-[#E4DCCD] hover:border-[#C9BFA9]'
                     }`}
                   >
                     {pm.label}
@@ -663,81 +943,57 @@ export const CartCheckoutView: React.FC<CartCheckoutViewProps> = ({
               </div>
             </div>
 
-            <div className="space-y-2.5 text-sm pt-3 border-t border-slate-200">
-              <div className="flex justify-between text-slate-600">
-                <span>Catalog Subtotal</span>
+            {/* Price Breakdown & Final Total */}
+            <div className="space-y-2.5 text-sm pt-3 border-t border-[#EFE9DC]">
+              <div className="flex justify-between text-[#52647A]">
+                <span>Subtotal</span>
                 <span className="font-mono-tabular">₹{subtotalInr.toLocaleString('en-IN')}</span>
               </div>
               {discountInr > 0 && (
-                <div className="flex justify-between text-emerald-700 font-medium">
-                  <span>Offer Discount ({appliedCoupon})</span>
+                <div className="flex justify-between text-[#166534] font-medium">
+                  <span>Coupon ({appliedCoupon})</span>
                   <span className="font-mono-tabular">-₹{discountInr.toLocaleString('en-IN')}</span>
                 </div>
               )}
               {hasPhysicalItems && (
-                <div className="flex justify-between text-slate-600">
-                  <span>Physical Book Shipping</span>
+                <div className="flex justify-between text-[#52647A]">
+                  <span>Shipping</span>
                   <span className="font-mono-tabular">
-                    {shippingInr === 0 ? 'FREE (Order ≥ ₹999)' : `₹${shippingInr}`}
+                    {shippingInr === 0 ? 'Free' : `₹${shippingInr}`}
                   </span>
                 </div>
               )}
-              <div className="flex justify-between text-base font-bold text-[#0A192F] pt-3 border-t border-slate-200">
-                <span>Total Payable (INR)</span>
-                <span className="font-mono-tabular text-xl">
+              <div className="flex justify-between items-baseline text-base font-semibold text-[#10243E] pt-3 border-t border-[#E4DCCD]">
+                <span>Total payable</span>
+                <span className="font-mono-tabular text-2xl">
                   ₹{totalAmountInr.toLocaleString('en-IN')}
                 </span>
               </div>
             </div>
 
-            {checkoutError && (
-              <div
-                role="alert"
-                className="p-3 rounded-lg bg-red-50 border border-red-200 text-xs text-red-800 space-y-2"
-              >
-                <div className="flex items-start gap-2">
-                  <AlertCircle className="w-4 h-4 text-red-600 shrink-0 mt-0.5" />
-                  <span>{checkoutError}</span>
-                </div>
-                {pendingOrderId && (
-                  <button
-                    type="button"
-                    disabled={checkoutLoading}
-                    onClick={() => verifyPaymentWithBackend(pendingOrderId)}
-                    className="inline-flex items-center gap-1.5 px-3 py-1.5 bg-white border border-red-300 text-red-900 font-semibold rounded-md hover:bg-red-100"
-                  >
-                    <RefreshCw className="w-3.5 h-3.5" />
-                    <span>Re-check Cashfree Payment Status ({pendingOrderId})</span>
-                  </button>
-                )}
-              </div>
-            )}
-
             <button
               type="button"
               disabled={checkoutLoading}
               onClick={handlePlaceOrder}
-              className="w-full py-3 px-4 bg-[#0A192F] text-white text-sm font-semibold rounded-lg hover:bg-slate-800 transition-colors flex items-center justify-center gap-2 disabled:opacity-60"
+              className="w-full min-h-[48px] py-3 px-4 bg-[#0F6B6E] hover:bg-[#0B5558] text-white text-sm font-semibold rounded-lg transition-colors flex items-center justify-center gap-2 disabled:opacity-60"
             >
-              <CreditCard className="w-4 h-4 text-[#D4AF37]" />
+              <CreditCard className="w-4 h-4" />
               <span>
                 {checkoutLoading
-                  ? 'Processing with Cashfree...'
+                  ? 'Connecting to Cashfree...'
                   : user
-                  ? `Pay with Cashfree — ₹${totalAmountInr.toLocaleString('en-IN')}`
-                  : 'Log In to Complete Order'}
+                  ? `Pay ₹${totalAmountInr.toLocaleString('en-IN')} with Cashfree`
+                  : 'Sign in to complete payment'}
               </span>
             </button>
 
-            <div className="flex items-start gap-2 text-[11px] text-slate-500 leading-relaxed">
-              <ShieldCheck className="w-4 h-4 text-[#B48A1E] shrink-0 mt-0.5" />
+            <div className="flex items-start gap-2 text-xs text-[#52647A] leading-relaxed">
+              <ShieldCheck className="w-4 h-4 text-[#0F6B6E] shrink-0 mt-0.5" />
               <span>
-                Verified Fulfillment: Every order starts as <strong>pending</strong> and unlocks
-                your online course recordings immediately after our backend independently verifies
-                payment completion with Cashfree.
+                Orders are verified server-side with Cashfree before unlocking course recordings or digital editions in My Learning.
               </span>
             </div>
-          </div>
+          </aside>
         </div>
       )}
     </div>

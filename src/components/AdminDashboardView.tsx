@@ -5,9 +5,7 @@ import {
   CheckCircle2,
   AlertCircle,
   Video,
-  BookOpen,
   Layers,
-  Truck,
   Users,
   Megaphone,
   Upload,
@@ -15,6 +13,7 @@ import {
   Trash2,
   ExternalLink,
   Copy,
+  RefreshCw,
 } from 'lucide-react';
 import {
   MIN_COURSE_PRICE_INR,
@@ -39,6 +38,7 @@ import type { CategoryItem, PromotionalBanner } from '../data/sampleCatalog';
 import type { ActiveUserSession } from './AuthModal';
 import type { UserOrderSummary } from './UserDashboardView';
 import { getClientAuthHeaders, getClientAuthPayload } from '../utils/apiAuth';
+import { formatCleanTitle } from './CoverArtwork';
 
 interface AdminDashboardViewProps {
   user: ActiveUserSession | null;
@@ -87,7 +87,7 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({
   const [prodPrice, setProdPrice] = useState(10000);
   const [prodOrigPrice, setProdOrigPrice] = useState(15000);
   const [prodLanguage, setProdLanguage] = useState('English');
-  const [prodInstructor, setProdInstructor] = useState('Satya Narayana');
+  const [prodInstructor] = useState('Satya Narayana');
   const [prodDuration, setProdDuration] = useState('24 Hours');
   const [prodLevel, setProdLevel] = useState('Intermediate');
   const [prodShortDesc, setProdShortDesc] = useState('');
@@ -162,23 +162,29 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({
 
   if (!isAuthorizedAdmin) {
     return (
-      <div className="max-w-3xl mx-auto px-4 py-16">
-        <div className="bg-white border border-red-200 rounded-xl p-8 text-center space-y-4">
-          <AlertCircle className="w-10 h-10 text-red-600 mx-auto" />
-          <h1 className="font-display text-2xl font-bold text-[#0A192F]">
-            403 Forbidden — Administrator Authorization Required
+      <div className="max-w-2xl mx-auto px-4 py-14 sm:py-20">
+        <div className="bg-white border border-[#E4DCCD] rounded-lg p-6 sm:p-10 text-center space-y-4">
+          <AlertCircle className="w-10 h-10 text-[#991B1B] mx-auto" aria-hidden="true" />
+          <h1 className="font-display text-2xl font-semibold text-[#10243E]">
+            403 Forbidden — Administrator access required
           </h1>
-          <p className="text-sm text-slate-600 max-w-xl mx-auto leading-relaxed">
-            Administrator privileges are required to view or manage catalog items, orders, and
-            store settings. Standard student accounts cannot access or modify admin resources.
+          <p className="text-sm text-[#52647A] max-w-lg mx-auto leading-relaxed">
+            Administrator privileges are required to view or manage catalogue items, orders, and
+            store settings. Standard student accounts cannot access admin routes.
           </p>
           <div className="pt-2">
             <button
               type="button"
-              onClick={onNavigateHome ? onNavigateHome : () => { window.location.href = '#home'; }}
-              className="px-5 py-2.5 bg-[#0A192F] text-white text-xs font-semibold rounded-lg hover:bg-slate-800 transition-colors"
+              onClick={
+                onNavigateHome
+                  ? onNavigateHome
+                  : () => {
+                      window.location.href = '#home';
+                    }
+              }
+              className="px-5 py-2.5 min-h-[44px] bg-[#0F6B6E] hover:bg-[#0B5558] text-white text-sm font-semibold rounded-md transition-colors"
             >
-              Return to Storefront
+              Return to storefront
             </button>
           </div>
         </div>
@@ -226,164 +232,253 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({
     ).values()
   );
 
+  const renderStatusLabel = (status: ProductStatus) => {
+    if (status === 'published') return <span className="text-[#166534] font-semibold">Published</span>;
+    if (status === 'draft') return <span className="text-[#92400E] font-semibold">Draft</span>;
+    return <span className="text-[#52647A] font-semibold">Archived</span>;
+  };
+
   return (
-    <div className="max-w-7xl mx-auto px-3 sm:px-6 lg:px-8 py-5 sm:py-8">
-      {/* Admin Top Header */}
-      <div className="bg-[#0A192F] text-white rounded-xl p-4 sm:p-6 mb-6 sm:mb-8 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-        <div className="flex items-center gap-3 sm:gap-4 min-w-0">
-          <img
-            src="/logo.png"
-            alt="Satya's Education Logo"
-            className="w-11 h-11 sm:w-12 sm:h-12 object-contain rounded-xl bg-white p-1 border border-white/20 shadow-xs shrink-0"
-          />
-          <div className="min-w-0">
-            <div className="flex items-center gap-2 text-xs font-mono-tabular text-[#D4AF37]">
-              <ShieldCheck className="w-4 h-4 shrink-0" />
-              <span>ADMINISTRATION CONSOLE</span>
-            </div>
-            <h1 className="font-display text-lg sm:text-2xl font-bold mt-1">
-              Satya’s Education — Storefront & Curriculum Administration
-            </h1>
-            <p className="text-xs text-slate-300 mt-1 break-all">
-              Authenticated Admin: {user.email}
-            </p>
+    <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-6 sm:py-10">
+      {/* Editorial Admin Header */}
+      <div className="bg-white border border-[#E4DCCD] rounded-lg p-5 sm:p-6 mb-6 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+        <div className="min-w-0">
+          <div className="flex items-center gap-2 text-xs font-mono-tabular uppercase tracking-wider text-[#0F6B6E] font-semibold">
+            <ShieldCheck className="w-4 h-4 shrink-0" aria-hidden="true" />
+            <span>Administration</span>
           </div>
+          <h1 className="font-display text-2xl sm:text-3xl font-semibold text-[#10243E] mt-1 leading-tight">
+            Catalogue, Orders &amp; Media Management
+          </h1>
+          <p className="text-xs sm:text-sm text-[#52647A] mt-1 break-all">
+            Signed in as administrator: {user.email}
+          </p>
         </div>
+        <button
+          type="button"
+          onClick={() => {
+            onRefreshCatalog();
+            fetchAdminOverview();
+            fetchStorageAssets();
+          }}
+          className="px-4 py-2.5 min-h-[44px] sm:min-h-0 bg-[#FAF7F2] hover:bg-[#F3EDE2] border border-[#C9BFA9] text-[#10243E] text-xs sm:text-sm font-semibold rounded-md inline-flex items-center justify-center gap-2 self-stretch sm:self-auto whitespace-nowrap transition-colors"
+        >
+          <RefreshCw className="w-4 h-4 text-[#52647A]" aria-hidden="true" />
+          <span>Refresh data</span>
+        </button>
       </div>
 
-      {/* Feedback Banner */}
+      {/* Feedback Banners */}
       {statusMessage && (
         <div
           role="status"
-          className="mb-6 p-4 rounded-xl bg-emerald-50 border border-emerald-200 text-xs text-emerald-900 flex items-center gap-2"
+          className="mb-6 p-4 rounded-lg bg-[#ECFDF5] border border-[#A7F3D0] text-xs sm:text-sm text-[#166534] flex items-start gap-2.5"
         >
-          <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
+          <CheckCircle2 className="w-4 h-4 shrink-0 mt-0.5" aria-hidden="true" />
           <span>{statusMessage}</span>
         </div>
       )}
       {errorMessage && (
         <div
           role="alert"
-          className="mb-6 p-4 rounded-xl bg-red-50 border border-red-200 text-xs text-red-900 flex items-center gap-2"
+          className="mb-6 p-4 rounded-lg bg-[#FEF2F2] border border-[#FECACA] text-xs sm:text-sm text-[#991B1B] flex items-start gap-2.5"
         >
-          <AlertCircle className="w-4 h-4 text-red-600 shrink-0" />
+          <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" aria-hidden="true" />
           <span>{errorMessage}</span>
         </div>
       )}
 
       {/* Admin Navigation Tabs */}
-      <div className="flex items-center gap-1 p-1 bg-slate-200/80 rounded-lg mb-6 sm:mb-8 overflow-x-auto no-scrollbar">
+      <div
+        role="tablist"
+        aria-label="Administration sections"
+        className="flex items-center gap-1 border-b border-[#E4DCCD] mb-6 sm:mb-8 overflow-x-auto no-scrollbar"
+      >
         {(
           [
-            { id: 'overview', label: 'Analytics & Summary' },
-            { id: 'courses', label: 'Courses & Recordings' },
-            { id: 'storage', label: `Firebase Storage (${storageAssets.length})` },
-            { id: 'categories', label: `Categories (${categories.length})` },
-            { id: 'orders', label: `Orders & Payments (${adminOrders.length})` },
+            { id: 'overview', label: 'Overview & Catalogue' },
+            { id: 'courses', label: 'Add Course & Lessons' },
+            { id: 'storage', label: `Storage (${storageAssets.length})` },
+            { id: 'categories', label: `Tracks (${categories.length})` },
+            { id: 'orders', label: `Orders (${adminOrders.length})` },
             { id: 'customers', label: `Customers (${uniqueCustomers.length})` },
-            { id: 'banners', label: 'Banners & Featured' },
+            { id: 'banners', label: 'Featured & Offers' },
           ] as const
-        ).map((tab) => (
-          <button
-            key={tab.id}
-            type="button"
-            onClick={() => setActiveTab(tab.id)}
-            className={`px-4 py-2 text-xs font-semibold rounded-md transition-colors whitespace-nowrap shrink-0 ${
-              activeTab === tab.id
-                ? 'bg-white text-[#0A192F] shadow-xs'
-                : 'text-slate-600 hover:text-slate-900'
-            }`}
-          >
-            {tab.label}
-          </button>
-        ))}
+        ).map((tab) => {
+          const isActive = activeTab === tab.id;
+          return (
+            <button
+              key={tab.id}
+              type="button"
+              role="tab"
+              aria-selected={isActive}
+              onClick={() => setActiveTab(tab.id)}
+              className={`px-4 py-3 text-sm font-semibold border-b-2 transition-colors whitespace-nowrap shrink-0 ${
+                isActive
+                  ? 'border-[#0F6B6E] text-[#10243E]'
+                  : 'border-transparent text-[#52647A] hover:text-[#10243E]'
+              }`}
+            >
+              {tab.label}
+            </button>
+          );
+        })}
       </div>
 
-      {/* TAB 1: Real Database Metrics & Summary */}
+      {/* TAB 1: Overview & Live Catalogue Control */}
       {activeTab === 'overview' && (
         <div className="space-y-8">
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
-            <div className="bg-white border border-slate-200 rounded-xl p-5">
-              <span className="text-xs text-slate-500">Verified Revenue (Paid Orders)</span>
-              <p className="font-mono-tabular text-2xl font-bold text-[#0A192F] mt-1">
+            <div className="bg-white border border-[#E4DCCD] rounded-lg p-5">
+              <span className="text-xs text-[#52647A]">Verified revenue (paid orders)</span>
+              <p className="font-mono-tabular text-2xl font-bold text-[#10243E] mt-1">
                 ₹{totalSalesInr.toLocaleString('en-IN')}
               </p>
-              <span className="text-[11px] text-slate-500 mt-1 block">
-                Calculated from live database orders
+              <span className="text-[11px] text-[#52647A] mt-1 block">
+                Calculated from confirmed orders
               </span>
             </div>
 
-            <div className="bg-white border border-slate-200 rounded-xl p-5">
-              <span className="text-xs text-slate-500">Paid Orders / Total Orders</span>
-              <p className="font-mono-tabular text-2xl font-bold text-[#0A192F] mt-1">
+            <div className="bg-white border border-[#E4DCCD] rounded-lg p-5">
+              <span className="text-xs text-[#52647A]">Paid / total orders</span>
+              <p className="font-mono-tabular text-2xl font-bold text-[#10243E] mt-1">
                 {paidOrders.length} / {adminOrders.length}
               </p>
-              <span className="text-[11px] text-slate-500 mt-1 block">
-                Confirmed store orders
+              <span className="text-[11px] text-[#52647A] mt-1 block">
+                Recorded store orders
               </span>
             </div>
 
-            <div className="bg-white border border-slate-200 rounded-xl p-5">
-              <span className="text-xs text-slate-500">Active Online Courses</span>
-              <p className="font-mono-tabular text-2xl font-bold text-[#0A192F] mt-1">
+            <div className="bg-white border border-[#E4DCCD] rounded-lg p-5">
+              <span className="text-xs text-[#52647A]">Catalogue items</span>
+              <p className="font-mono-tabular text-2xl font-bold text-[#10243E] mt-1">
                 {products.length}
               </p>
-              <span className="text-[11px] text-slate-500 mt-1 block">
-                {products.filter((p) => p.status === 'published').length} Published ·{' '}
-                {lessons.length} Recorded Lessons
+              <span className="text-[11px] text-[#52647A] mt-1 block">
+                {products.filter((p) => p.status === 'published').length} published ·{' '}
+                {lessons.length} lessons
               </span>
             </div>
 
-            <div className="bg-white border border-slate-200 rounded-xl p-5">
-              <span className="text-xs text-slate-500">Registered Customers</span>
-              <p className="font-mono-tabular text-2xl font-bold text-[#0A192F] mt-1">
+            <div className="bg-white border border-[#E4DCCD] rounded-lg p-5">
+              <span className="text-xs text-[#52647A]">Customers with orders</span>
+              <p className="font-mono-tabular text-2xl font-bold text-[#10243E] mt-1">
                 {uniqueCustomers.length}
               </p>
-              <span className="text-[11px] text-slate-500 mt-1 block">
-                Credentials strictly isolated
+              <span className="text-[11px] text-[#52647A] mt-1 block">
+                Credentials isolated
               </span>
             </div>
           </div>
 
-          {/* Quick Course Inventory Table */}
-          <div className="bg-white border border-slate-200 rounded-xl overflow-hidden">
-            <div className="p-5 border-b border-slate-200 flex items-center justify-between">
-              <h2 className="font-display text-lg font-bold text-[#0A192F]">
-                Live Course Catalog & Pricing Control
-              </h2>
-              <span className="text-xs text-slate-500">
-                Publish, unpublish, archive, or switch course fee tiers (₹10k / ₹20k / ₹50k)
-              </span>
+          {/* Live Catalogue & Pricing Control — responsive mobile cards + desktop table */}
+          <div className="bg-white border border-[#E4DCCD] rounded-lg overflow-hidden">
+            <div className="p-5 border-b border-[#E4DCCD] bg-[#FAF7F2] flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+              <div>
+                <h2 className="font-display text-lg font-semibold text-[#10243E]">
+                  Catalogue inventory &amp; pricing
+                </h2>
+                <p className="text-xs text-[#52647A] mt-0.5">
+                  Publish, unpublish, archive, or update course fee tiers (₹10,000 / ₹20,000 /
+                  ₹50,000).
+                </p>
+              </div>
             </div>
-            <div className="overflow-x-auto">
+
+            {/* Mobile Card List (under md) */}
+            <div className="md:hidden divide-y divide-[#E4DCCD]">
+              {products.map((prod) => (
+                <div key={prod.id} className="p-4 space-y-3">
+                  <div className="flex items-start justify-between gap-3">
+                    <div className="min-w-0 space-y-1">
+                      <p className="text-sm font-semibold text-[#10243E] leading-snug break-words">
+                        {formatCleanTitle(prod.title)}
+                      </p>
+                      <p className="text-xs text-[#52647A]">
+                        {prod.category} · {prod.duration} · {renderStatusLabel(prod.status)}
+                      </p>
+                    </div>
+                    <span className="font-mono-tabular text-sm font-bold text-[#10243E] shrink-0">
+                      ₹{prod.priceInr.toLocaleString('en-IN')}
+                    </span>
+                  </div>
+
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    {(['published', 'draft', 'archived'] as ProductStatus[]).map((st) => (
+                      <button
+                        key={st}
+                        type="button"
+                        disabled={prod.status === st}
+                        onClick={() =>
+                          executeAdminAction(
+                            'update_product_status',
+                            { productId: prod.id, status: st },
+                            `Updated "${formatCleanTitle(prod.title)}" status to ${st}.`
+                          )
+                        }
+                        className={`px-2.5 py-1.5 min-h-[36px] rounded text-xs font-semibold capitalize ${
+                          prod.status === st
+                            ? 'bg-[#10243E] text-white'
+                            : 'bg-[#FAF7F2] border border-[#C9BFA9] text-[#10243E]'
+                        }`}
+                      >
+                        {st === 'draft' ? 'Unpublish' : st}
+                      </button>
+                    ))}
+                    {([10000, 20000, 50000] as const).map((tierPrice) => (
+                      <button
+                        key={tierPrice}
+                        type="button"
+                        disabled={prod.priceInr === tierPrice}
+                        onClick={() =>
+                          executeAdminAction(
+                            'update_product_status',
+                            { productId: prod.id, priceInr: tierPrice },
+                            `Updated "${formatCleanTitle(prod.title)}" price to ₹${tierPrice.toLocaleString('en-IN')}.`
+                          )
+                        }
+                        className={`px-2.5 py-1.5 min-h-[36px] rounded text-xs font-mono-tabular font-semibold whitespace-nowrap ${
+                          prod.priceInr === tierPrice
+                            ? 'bg-[#0F6B6E] text-white'
+                            : 'bg-[#E6F3F3] text-[#0B4F52] hover:bg-[#D0E8E9]'
+                        }`}
+                      >
+                        ₹{tierPrice / 1000}k
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              ))}
+            </div>
+
+            {/* Desktop & Tablet Table (md+) */}
+            <div className="hidden md:block overflow-x-auto">
               <table className="w-full text-left border-collapse text-xs">
                 <thead>
-                  <tr className="bg-slate-50 border-b border-slate-200 text-slate-600">
-                    <th className="py-3 px-4 font-semibold">Course Title</th>
-                    <th className="py-3 px-4 font-semibold">Track</th>
+                  <tr className="bg-[#FAF7F2] border-b border-[#E4DCCD] text-[#52647A]">
+                    <th className="py-3 px-4 font-semibold">Title</th>
+                    <th className="py-3 px-4 font-semibold">Track &amp; Duration</th>
                     <th className="py-3 px-4 font-semibold">Price (INR)</th>
                     <th className="py-3 px-4 font-semibold">Status</th>
                     <th className="py-3 px-4 font-semibold">Actions</th>
                   </tr>
                 </thead>
-                <tbody className="divide-y divide-slate-200">
+                <tbody className="divide-y divide-[#E4DCCD]">
                   {products.map((prod) => (
-                    <tr key={prod.id} className="hover:bg-slate-50/70">
-                      <td className="py-3 px-4 font-semibold text-slate-900 max-w-xs truncate">
-                        {prod.title}
+                    <tr key={prod.id} className="hover:bg-[#FAF7F2]/70 align-top">
+                      <td className="py-3.5 px-4 font-semibold text-[#10243E] max-w-sm leading-snug">
+                        {formatCleanTitle(prod.title)}
                       </td>
-                      <td className="py-3 px-4 text-slate-600">
+                      <td className="py-3.5 px-4 text-[#52647A] whitespace-nowrap">
                         {prod.category} · {prod.duration}
                       </td>
-                      <td className="py-3 px-4 font-mono-tabular font-semibold">
+                      <td className="py-3.5 px-4 font-mono-tabular font-semibold text-[#10243E] whitespace-nowrap">
                         ₹{prod.priceInr.toLocaleString('en-IN')}
                       </td>
-                      <td className="py-3 px-4">
-                        <span className="font-mono-tabular uppercase font-semibold text-slate-700">
-                          {prod.status}
-                        </span>
+                      <td className="py-3.5 px-4 whitespace-nowrap">
+                        {renderStatusLabel(prod.status)}
                       </td>
-                      <td className="py-3 px-4">
+                      <td className="py-3.5 px-4">
                         <div className="flex flex-wrap items-center gap-1.5">
                           {(['published', 'draft', 'archived'] as ProductStatus[]).map((st) => (
                             <button
@@ -394,13 +489,13 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({
                                 executeAdminAction(
                                   'update_product_status',
                                   { productId: prod.id, status: st },
-                                  `Updated "${prod.title}" status to ${st}.`
+                                  `Updated "${formatCleanTitle(prod.title)}" status to ${st}.`
                                 )
                               }
-                              className={`px-2 py-1 rounded text-[11px] font-semibold capitalize ${
+                              className={`px-2.5 py-1 rounded text-[11px] font-semibold capitalize transition-colors ${
                                 prod.status === st
-                                  ? 'bg-[#0A192F] text-white'
-                                  : 'bg-slate-100 text-slate-600 hover:bg-slate-200'
+                                  ? 'bg-[#10243E] text-white'
+                                  : 'bg-[#FAF7F2] border border-[#C9BFA9] text-[#10243E] hover:bg-[#F3EDE2]'
                               }`}
                             >
                               {st === 'draft' ? 'Unpublish' : st}
@@ -414,17 +509,14 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({
                               onClick={() =>
                                 executeAdminAction(
                                   'update_product_status',
-                                  {
-                                    productId: prod.id,
-                                    priceInr: tierPrice,
-                                  },
-                                  `Updated "${prod.title}" price to ₹${tierPrice.toLocaleString('en-IN')}.`
+                                  { productId: prod.id, priceInr: tierPrice },
+                                  `Updated "${formatCleanTitle(prod.title)}" price to ₹${tierPrice.toLocaleString('en-IN')}.`
                                 )
                               }
-                              className={`px-2 py-1 rounded text-[11px] font-semibold whitespace-nowrap ${
+                              className={`px-2.5 py-1 rounded text-[11px] font-mono-tabular font-semibold whitespace-nowrap transition-colors ${
                                 prod.priceInr === tierPrice
-                                  ? 'bg-[#D4AF37] text-[#0A192F]'
-                                  : 'bg-[#D4AF37]/20 text-[#0A192F] hover:bg-[#D4AF37]/35'
+                                  ? 'bg-[#0F6B6E] text-white'
+                                  : 'bg-[#E6F3F3] text-[#0B4F52] hover:bg-[#D0E8E9]'
                               }`}
                             >
                               ₹{tierPrice / 1000}k
@@ -475,7 +567,7 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({
                   'Recorded technology course with modular video lessons and code notes.',
                 description:
                   prodDesc.trim() ||
-                  'Comprehensive curriculum with practical exercises and lifetime recording access.',
+                  'Comprehensive curriculum with practical exercises and recorded video modules.',
                 coverType: 'HD Recorded Course',
                 level: prodLevel.trim() || 'Intermediate',
                 duration: prodDuration.trim() || '24 Hours',
@@ -485,24 +577,27 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({
               executeAdminAction(
                 'upsert_product',
                 newCourse,
-                `Course "${newCourse.title}" published to catalog.`
+                `Course "${newCourse.title}" published to catalogue.`
               );
               setProdTitle('');
               setProdShortDesc('');
               setProdDesc('');
             }}
-            className="lg:col-span-6 bg-white border border-slate-200 rounded-xl p-6 space-y-4"
+            className="lg:col-span-6 bg-white border border-[#E4DCCD] rounded-lg p-6 space-y-4"
           >
-            <div className="flex items-center gap-2">
-              <Video className="w-5 h-5 text-[#B48A1E]" />
-              <h2 className="font-display text-lg font-bold text-[#0A192F]">
-                Add New Technology Course
+            <div className="flex items-center gap-2 border-b border-[#E4DCCD] pb-3.5">
+              <Video className="w-5 h-5 text-[#0F6B6E]" aria-hidden="true" />
+              <h2 className="font-display text-lg font-semibold text-[#10243E]">
+                Add new recorded course
               </h2>
             </div>
 
             <div>
-              <label htmlFor="admin-course-title" className="block text-xs font-semibold mb-1">
-                Course Title
+              <label
+                htmlFor="admin-course-title"
+                className="block text-xs font-semibold text-[#10243E] mb-1.5"
+              >
+                Course title
               </label>
               <input
                 id="admin-course-title"
@@ -510,20 +605,23 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({
                 value={prodTitle}
                 onChange={(e) => setProdTitle(e.target.value)}
                 placeholder="e.g. Mastering SQL & PostgreSQL Indexing"
-                className="w-full px-3 py-2 text-sm border border-slate-300 rounded-lg"
+                className="w-full px-3.5 py-2.5 text-sm bg-white border border-[#C9BFA9] rounded-md text-[#10243E]"
               />
             </div>
 
-            <div className="grid grid-cols-2 gap-3">
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
               <div>
-                <label htmlFor="admin-course-cat" className="block text-xs font-semibold mb-1">
-                  Technology Category
+                <label
+                  htmlFor="admin-course-cat"
+                  className="block text-xs font-semibold text-[#10243E] mb-1.5"
+                >
+                  Subject track
                 </label>
                 <select
                   id="admin-course-cat"
                   value={prodCategory}
                   onChange={(e) => setProdCategory(e.target.value)}
-                  className="w-full px-3 py-2 text-sm border border-slate-300 rounded-lg"
+                  className="w-full px-3.5 py-2.5 text-sm bg-white border border-[#C9BFA9] rounded-md text-[#10243E]"
                 >
                   {categories.map((c) => (
                     <option key={c.id} value={c.name}>
@@ -533,7 +631,10 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({
                 </select>
               </div>
               <div>
-                <label htmlFor="admin-course-price" className="block text-xs font-semibold mb-1">
+                <label
+                  htmlFor="admin-course-price"
+                  className="block text-xs font-semibold text-[#10243E] mb-1.5"
+                >
                   Price (INR · Min ₹10,000)
                 </label>
                 <input
@@ -543,9 +644,9 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({
                   step={1000}
                   value={prodPrice}
                   onChange={(e) => setProdPrice(Number(e.target.value))}
-                  className="w-full px-3 py-2 text-sm border border-slate-300 rounded-lg font-mono-tabular"
+                  className="w-full px-3.5 py-2.5 text-sm bg-white border border-[#C9BFA9] rounded-md font-mono-tabular text-[#10243E]"
                 />
-                <div className="flex items-center gap-1.5 mt-1.5">
+                <div className="flex flex-wrap items-center gap-1.5 mt-2">
                   {([10000, 20000, 50000] as const).map((tier) => (
                     <button
                       key={tier}
@@ -554,10 +655,10 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({
                         setProdPrice(tier);
                         setProdOrigPrice(Math.round(tier * 1.3));
                       }}
-                      className={`px-2 py-0.5 rounded text-[11px] font-mono-tabular font-semibold ${
+                      className={`px-2 py-1 rounded text-[11px] font-mono-tabular font-semibold ${
                         prodPrice === tier
-                          ? 'bg-[#0A192F] text-[#D4AF37]'
-                          : 'bg-slate-100 text-slate-700 hover:bg-slate-200'
+                          ? 'bg-[#0F6B6E] text-white'
+                          : 'bg-[#FAF7F2] border border-[#C9BFA9] text-[#10243E]'
                       }`}
                     >
                       ₹{tier.toLocaleString('en-IN')}
@@ -567,9 +668,12 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({
               </div>
             </div>
 
-            <div className="grid grid-cols-3 gap-3">
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
               <div>
-                <label htmlFor="admin-course-lang" className="block text-xs font-semibold mb-1">
+                <label
+                  htmlFor="admin-course-lang"
+                  className="block text-xs font-semibold text-[#10243E] mb-1.5"
+                >
                   Language
                 </label>
                 <input
@@ -577,11 +681,14 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({
                   type="text"
                   value={prodLanguage}
                   onChange={(e) => setProdLanguage(e.target.value)}
-                  className="w-full px-3 py-2 text-xs border border-slate-300 rounded-lg"
+                  className="w-full px-3 py-2 text-xs bg-white border border-[#C9BFA9] rounded-md text-[#10243E]"
                 />
               </div>
               <div>
-                <label htmlFor="admin-course-level" className="block text-xs font-semibold mb-1">
+                <label
+                  htmlFor="admin-course-level"
+                  className="block text-xs font-semibold text-[#10243E] mb-1.5"
+                >
                   Level
                 </label>
                 <input
@@ -589,57 +696,66 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({
                   type="text"
                   value={prodLevel}
                   onChange={(e) => setProdLevel(e.target.value)}
-                  className="w-full px-3 py-2 text-xs border border-slate-300 rounded-lg"
+                  className="w-full px-3 py-2 text-xs bg-white border border-[#C9BFA9] rounded-md text-[#10243E]"
                 />
               </div>
               <div>
-                <label htmlFor="admin-course-dur" className="block text-xs font-semibold mb-1">
-                  Total Duration
+                <label
+                  htmlFor="admin-course-dur"
+                  className="block text-xs font-semibold text-[#10243E] mb-1.5"
+                >
+                  Total duration
                 </label>
                 <input
                   id="admin-course-dur"
                   type="text"
                   value={prodDuration}
                   onChange={(e) => setProdDuration(e.target.value)}
-                  className="w-full px-3 py-2 text-xs border border-slate-300 rounded-lg"
+                  className="w-full px-3 py-2 text-xs bg-white border border-[#C9BFA9] rounded-md text-[#10243E]"
                 />
               </div>
             </div>
 
             <div>
-              <label htmlFor="admin-course-short" className="block text-xs font-semibold mb-1">
-                Short Summary
+              <label
+                htmlFor="admin-course-short"
+                className="block text-xs font-semibold text-[#10243E] mb-1.5"
+              >
+                Short summary
               </label>
               <input
                 id="admin-course-short"
                 type="text"
                 value={prodShortDesc}
                 onChange={(e) => setProdShortDesc(e.target.value)}
-                placeholder="Concise 1-line summary for product cards"
-                className="w-full px-3 py-2 text-xs border border-slate-300 rounded-lg"
+                placeholder="Concise one-line summary for catalogue cards"
+                className="w-full px-3.5 py-2 text-xs bg-white border border-[#C9BFA9] rounded-md text-[#10243E]"
               />
             </div>
 
             <div>
-              <label htmlFor="admin-course-desc" className="block text-xs font-semibold mb-1">
-                Detailed Syllabus & Introduction
+              <label
+                htmlFor="admin-course-desc"
+                className="block text-xs font-semibold text-[#10243E] mb-1.5"
+              >
+                Detailed syllabus &amp; overview
               </label>
               <textarea
                 id="admin-course-desc"
                 rows={3}
                 value={prodDesc}
                 onChange={(e) => setProdDesc(e.target.value)}
-                placeholder="Describe modules, projects, and learning outcomes..."
-                className="w-full px-3 py-2 text-xs border border-slate-300 rounded-lg"
+                placeholder="Describe modules, practical exercises, and course scope..."
+                className="w-full px-3.5 py-2 text-xs bg-white border border-[#C9BFA9] rounded-md text-[#10243E]"
               />
             </div>
 
             <button
               type="submit"
-              className="w-full py-2.5 bg-[#0A192F] text-white text-xs font-semibold rounded-lg hover:bg-slate-800 inline-flex items-center justify-center gap-2"
+              className="w-full py-2.5 min-h-[44px] bg-[#0F6B6E] hover:bg-[#0B5558] text-white text-sm font-semibold rounded-md inline-flex items-center justify-center gap-2 transition-colors"
             >
-              <Plus className="w-4 h-4 text-[#D4AF37]" />
-              <span>Publish New Course</span>
+              <Plus className="w-4 h-4" aria-hidden="true" />
+              <span>Publish course</span>
             </button>
           </form>
 
@@ -660,75 +776,87 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({
                 videoStoragePath: lessonVideoPath.trim(),
                 notes:
                   lessonNotes.trim() ||
-                  'Recorded lecture with annotated examples and downloadable notes.',
+                  'Recorded lecture with annotated examples and lesson notes.',
               };
               executeAdminAction(
                 'add_lesson',
                 newLesson,
-                `Added lesson "${newLesson.title}" to course ${lessonCourseId}.`
+                `Added lesson "${newLesson.title}" to course.`
               );
               setLessonTitle('');
               setLessonNotes('');
             }}
-            className="lg:col-span-6 bg-white border border-slate-200 rounded-xl p-6 space-y-4"
+            className="lg:col-span-6 bg-white border border-[#E4DCCD] rounded-lg p-6 space-y-4"
           >
-            <div className="flex items-center gap-2">
-              <Layers className="w-5 h-5 text-[#B48A1E]" />
-              <h2 className="font-display text-lg font-bold text-[#0A192F]">
-                Organize Modules & Upload Lesson Recordings
+            <div className="flex items-center gap-2 border-b border-[#E4DCCD] pb-3.5">
+              <Layers className="w-5 h-5 text-[#0F6B6E]" aria-hidden="true" />
+              <h2 className="font-display text-lg font-semibold text-[#10243E]">
+                Add module lesson recording
               </h2>
             </div>
 
             <div>
-              <label htmlFor="admin-lesson-course" className="block text-xs font-semibold mb-1">
-                Target Course
+              <label
+                htmlFor="admin-lesson-course"
+                className="block text-xs font-semibold text-[#10243E] mb-1.5"
+              >
+                Target course
               </label>
               <select
                 id="admin-lesson-course"
                 value={lessonCourseId}
                 onChange={(e) => setLessonCourseId(e.target.value)}
-                className="w-full px-3 py-2 text-xs border border-slate-300 rounded-lg"
+                className="w-full px-3.5 py-2.5 text-xs bg-white border border-[#C9BFA9] rounded-md text-[#10243E]"
               >
                 {products
                   .filter((p) => p.type === 'course')
                   .map((c) => (
                     <option key={c.id} value={c.id}>
-                      {c.title}
+                      {formatCleanTitle(c.title)}
                     </option>
                   ))}
               </select>
             </div>
 
-            <div className="grid grid-cols-2 gap-3">
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
               <div>
-                <label htmlFor="admin-lesson-mod" className="block text-xs font-semibold mb-1">
-                  Module Name
+                <label
+                  htmlFor="admin-lesson-mod"
+                  className="block text-xs font-semibold text-[#10243E] mb-1.5"
+                >
+                  Module name
                 </label>
                 <input
                   id="admin-lesson-mod"
                   type="text"
                   value={lessonModule}
                   onChange={(e) => setLessonModule(e.target.value)}
-                  className="w-full px-3 py-2 text-xs border border-slate-300 rounded-lg"
+                  className="w-full px-3 py-2 text-xs bg-white border border-[#C9BFA9] rounded-md text-[#10243E]"
                 />
               </div>
               <div>
-                <label htmlFor="admin-lesson-dur" className="block text-xs font-semibold mb-1">
-                  Duration (Minutes)
+                <label
+                  htmlFor="admin-lesson-dur"
+                  className="block text-xs font-semibold text-[#10243E] mb-1.5"
+                >
+                  Duration (minutes)
                 </label>
                 <input
                   id="admin-lesson-dur"
                   type="number"
                   value={lessonDuration}
                   onChange={(e) => setLessonDuration(Number(e.target.value))}
-                  className="w-full px-3 py-2 text-xs border border-slate-300 rounded-lg font-mono-tabular"
+                  className="w-full px-3 py-2 text-xs bg-white border border-[#C9BFA9] rounded-md font-mono-tabular text-[#10243E]"
                 />
               </div>
             </div>
 
             <div>
-              <label htmlFor="admin-lesson-title" className="block text-xs font-semibold mb-1">
-                Lesson Title
+              <label
+                htmlFor="admin-lesson-title"
+                className="block text-xs font-semibold text-[#10243E] mb-1.5"
+              >
+                Lesson title
               </label>
               <input
                 id="admin-lesson-title"
@@ -736,29 +864,32 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({
                 value={lessonTitle}
                 onChange={(e) => setLessonTitle(e.target.value)}
                 placeholder="e.g. 04. Async Database Pools & Query Optimization"
-                className="w-full px-3 py-2 text-xs border border-slate-300 rounded-lg"
+                className="w-full px-3.5 py-2 text-xs bg-white border border-[#C9BFA9] rounded-md text-[#10243E]"
               />
             </div>
 
             <div className="space-y-2">
-              <label htmlFor="admin-lesson-path" className="block text-xs font-semibold">
-                Video Recording URL or Firebase Storage Path (MP4/WebM)
+              <label
+                htmlFor="admin-lesson-path"
+                className="block text-xs font-semibold text-[#10243E]"
+              >
+                Video URL or Firebase Storage path (MP4/WebM)
               </label>
               <input
                 id="admin-lesson-path"
                 type="text"
                 value={lessonVideoPath}
                 onChange={(e) => setLessonVideoPath(e.target.value)}
-                className="w-full px-3 py-2 text-xs border border-slate-300 rounded-lg font-mono-tabular"
+                className="w-full px-3.5 py-2 text-xs bg-white border border-[#C9BFA9] rounded-md font-mono-tabular text-[#10243E]"
               />
-              <div className="p-3 rounded-lg bg-slate-50 border border-slate-200 space-y-2">
+              <div className="p-3.5 rounded-md bg-[#FAF7F2] border border-[#E4DCCD] space-y-2">
                 <div className="flex items-center justify-between gap-2">
-                  <span className="text-[11px] font-semibold text-[#0A192F] flex items-center gap-1.5">
-                    <Cloud className="w-3.5 h-3.5 text-[#B48A1E]" />
-                    <span>Upload Video Directly to Firebase Storage</span>
+                  <span className="text-xs font-semibold text-[#10243E] flex items-center gap-1.5">
+                    <Cloud className="w-3.5 h-3.5 text-[#0F6B6E]" aria-hidden="true" />
+                    <span>Upload video to Firebase Storage</span>
                   </span>
                   {uploadingLessonVideo && (
-                    <span className="text-[11px] font-mono-tabular font-bold text-[#B48A1E]">
+                    <span className="text-xs font-mono-tabular font-bold text-[#0F6B6E]">
                       {lessonUploadProgress}%
                     </span>
                   )}
@@ -799,12 +930,12 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({
                       setUploadingLessonVideo(false);
                     }
                   }}
-                  className="block w-full text-xs text-slate-600 file:mr-3 file:py-1.5 file:px-3 file:rounded-md file:border-0 file:text-xs file:font-semibold file:bg-[#0A192F] file:text-white hover:file:bg-slate-800"
+                  className="block w-full text-xs text-[#52647A] file:mr-3 file:py-1.5 file:px-3 file:rounded-md file:border-0 file:text-xs file:font-semibold file:bg-[#10243E] file:text-white hover:file:bg-[#193558]"
                 />
                 {uploadingLessonVideo && (
-                  <div className="w-full h-1.5 bg-slate-200 rounded-full overflow-hidden">
+                  <div className="w-full h-1.5 bg-[#E4DCCD] rounded-full overflow-hidden">
                     <div
-                      className="h-full bg-[#D4AF37] transition-all"
+                      className="h-full bg-[#0F6B6E] transition-all"
                       style={{ width: `${lessonUploadProgress}%` }}
                     />
                   </div>
@@ -812,21 +943,21 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({
               </div>
             </div>
 
-            <label className="flex items-center gap-2 text-xs font-medium text-slate-700 cursor-pointer">
+            <label className="flex items-center gap-2 text-xs font-medium text-[#2C3E55] cursor-pointer">
               <input
                 type="checkbox"
                 checked={lessonIsPreview}
                 onChange={(e) => setLessonIsPreview(e.target.checked)}
               />
-              <span>Mark as Public Free Preview Lesson</span>
+              <span>Mark as public free preview lesson</span>
             </label>
 
             <button
               type="submit"
               disabled={uploadingLessonVideo}
-              className="w-full py-2.5 bg-[#0A192F] text-white text-xs font-semibold rounded-lg hover:bg-slate-800 disabled:opacity-50"
+              className="w-full py-2.5 min-h-[44px] bg-[#10243E] hover:bg-[#193558] text-white text-sm font-semibold rounded-md disabled:opacity-50 transition-colors"
             >
-              Add Lesson to Course Syllabus
+              Add lesson to syllabus
             </button>
           </form>
         </div>
@@ -835,49 +966,49 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({
       {/* TAB 3: Firebase Storage Cloud Media Manager */}
       {activeTab === 'storage' && (
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-8 items-start">
-          <div className="lg:col-span-5 bg-white border border-slate-200 rounded-xl p-6 space-y-4">
-            <div className="flex items-center gap-2">
-              <Cloud className="w-5 h-5 text-[#B48A1E]" />
-              <h2 className="font-display text-lg font-bold text-[#0A192F]">
-                Upload Course Media to Firebase Storage
+          <div className="lg:col-span-5 bg-white border border-[#E4DCCD] rounded-lg p-6 space-y-4">
+            <div className="flex items-center gap-2 border-b border-[#E4DCCD] pb-3.5">
+              <Cloud className="w-5 h-5 text-[#0F6B6E]" aria-hidden="true" />
+              <h2 className="font-display text-lg font-semibold text-[#10243E]">
+                Upload media to Firebase Storage
               </h2>
             </div>
-            <p className="text-xs text-slate-600 leading-relaxed">
-              Upload course video recordings (MP4/WebM), public preview trailers, or course cover
-              images directly to your provisioned Firebase Storage bucket.
+            <p className="text-xs text-[#52647A] leading-relaxed">
+              Upload course lesson videos (MP4/WebM), public preview clips, or cover artwork to the
+              configured Firebase Storage bucket.
             </p>
 
             <div>
-              <label htmlFor="storage-folder-select" className="block text-xs font-semibold mb-1">
-                Target Storage Folder
+              <label
+                htmlFor="storage-folder-select"
+                className="block text-xs font-semibold text-[#10243E] mb-1.5"
+              >
+                Target folder
               </label>
               <select
                 id="storage-folder-select"
                 value={cloudFolder}
                 onChange={(e) =>
                   setCloudFolder(
-                    e.target.value as
-                      | 'protected/courses'
-                      | 'public/covers'
-                      | 'public/previews'
+                    e.target.value as 'protected/courses' | 'public/covers' | 'public/previews'
                   )
                 }
-                className="w-full px-3 py-2 text-xs border border-slate-300 rounded-lg"
+                className="w-full px-3.5 py-2.5 text-xs bg-white border border-[#C9BFA9] rounded-md text-[#10243E]"
               >
                 <option value="protected/courses">protected/courses (Course Videos)</option>
-                <option value="public/previews">public/previews (Public Trailer Videos)</option>
-                <option value="public/covers">public/covers (Course Cover Artwork)</option>
+                <option value="public/previews">public/previews (Public Preview Videos)</option>
+                <option value="public/covers">public/covers (Cover Artwork)</option>
               </select>
             </div>
 
-            <div className="p-4 border-2 border-dashed border-slate-300 rounded-xl bg-slate-50/70 space-y-3">
+            <div className="p-4 border border-dashed border-[#C9BFA9] rounded-lg bg-[#FAF7F2] space-y-3">
               <div className="flex items-center justify-between">
-                <span className="text-xs font-semibold text-slate-700 flex items-center gap-1.5">
-                  <Upload className="w-4 h-4 text-[#B48A1E]" />
-                  <span>Select File to Upload</span>
+                <span className="text-xs font-semibold text-[#10243E] flex items-center gap-1.5">
+                  <Upload className="w-4 h-4 text-[#0F6B6E]" aria-hidden="true" />
+                  <span>Select file to upload</span>
                 </span>
                 {uploadingCloudAsset && (
-                  <span className="text-xs font-mono-tabular font-bold text-[#B48A1E]">
+                  <span className="text-xs font-mono-tabular font-bold text-[#0F6B6E]">
                     {cloudUploadProgress}%
                   </span>
                 )}
@@ -914,12 +1045,12 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({
                     setUploadingCloudAsset(false);
                   }
                 }}
-                className="block w-full text-xs text-slate-600 file:mr-3 file:py-2 file:px-3.5 file:rounded-lg file:border-0 file:text-xs file:font-semibold file:bg-[#0A192F] file:text-white hover:file:bg-slate-800"
+                className="block w-full text-xs text-[#52647A] file:mr-3 file:py-2 file:px-3.5 file:rounded-md file:border-0 file:text-xs file:font-semibold file:bg-[#0F6B6E] file:text-white hover:file:bg-[#0B5558]"
               />
               {uploadingCloudAsset && (
-                <div className="w-full h-2 bg-slate-200 rounded-full overflow-hidden">
+                <div className="w-full h-2 bg-[#E4DCCD] rounded-full overflow-hidden">
                   <div
-                    className="h-full bg-[#D4AF37] transition-all"
+                    className="h-full bg-[#0F6B6E] transition-all"
                     style={{ width: `${cloudUploadProgress}%` }}
                   />
                 </div>
@@ -927,57 +1058,56 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({
             </div>
           </div>
 
-          <div className="lg:col-span-7 bg-white border border-slate-200 rounded-xl p-6 space-y-4">
-            <div className="flex items-center justify-between">
-              <h3 className="font-display text-lg font-bold text-[#0A192F]">
-                Uploaded Firebase Storage Files ({storageAssets.length})
+          <div className="lg:col-span-7 bg-white border border-[#E4DCCD] rounded-lg p-6 space-y-4">
+            <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#E4DCCD] pb-3.5">
+              <h3 className="font-display text-lg font-semibold text-[#10243E]">
+                Uploaded storage files ({storageAssets.length})
               </h3>
               <button
                 type="button"
                 onClick={fetchStorageAssets}
-                className="px-3 py-1.5 bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-semibold rounded-lg"
+                className="px-3 py-1.5 bg-[#FAF7F2] hover:bg-[#F3EDE2] border border-[#C9BFA9] text-[#10243E] text-xs font-semibold rounded-md transition-colors"
               >
-                Refresh Bucket List
+                Refresh list
               </button>
             </div>
 
             {storageAssets.length === 0 ? (
-              <p className="text-xs text-slate-500 py-8 text-center">
-                No files uploaded to Firebase Storage yet. Use the upload panel on the left or in
-                the Courses tab to upload lesson videos or cover artwork.
+              <p className="text-xs text-[#52647A] py-8 text-center">
+                No files uploaded to Firebase Storage yet.
               </p>
             ) : (
-              <div className="divide-y divide-slate-200 border border-slate-200 rounded-lg">
+              <div className="divide-y divide-[#E4DCCD] border border-[#E4DCCD] rounded-md">
                 {storageAssets.map((asset) => (
                   <div
                     key={asset.id}
                     className="p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs"
                   >
                     <div className="space-y-1 min-w-0">
-                      <p className="font-bold text-[#0A192F] truncate">{asset.fileName}</p>
-                      <p className="font-mono-tabular text-[11px] text-slate-500 truncate">
+                      <p className="font-semibold text-[#10243E] break-all">{asset.fileName}</p>
+                      <p className="font-mono-tabular text-[11px] text-[#52647A] break-all">
                         {asset.storagePath} · {(asset.sizeBytes / 1024).toFixed(1)} KB
                       </p>
                     </div>
-                    <div className="flex items-center gap-2 shrink-0">
+                    <div className="flex flex-wrap items-center gap-2 shrink-0">
                       <button
                         type="button"
                         onClick={() => {
                           navigator.clipboard?.writeText(asset.downloadUrl);
                           setStatusMessage(`Copied Firebase Storage URL for "${asset.fileName}".`);
                         }}
-                        className="px-2.5 py-1.5 bg-slate-100 hover:bg-slate-200 text-slate-800 font-semibold rounded inline-flex items-center gap-1"
+                        className="px-2.5 py-1.5 bg-[#FAF7F2] hover:bg-[#F3EDE2] border border-[#C9BFA9] text-[#10243E] font-semibold rounded inline-flex items-center gap-1"
                       >
-                        <Copy className="w-3.5 h-3.5" />
+                        <Copy className="w-3.5 h-3.5" aria-hidden="true" />
                         <span>Copy URL</span>
                       </button>
                       <a
                         href={asset.downloadUrl}
                         target="_blank"
                         rel="noopener noreferrer"
-                        className="px-2.5 py-1.5 bg-[#D4AF37]/20 hover:bg-[#D4AF37]/30 text-[#0A192F] font-semibold rounded inline-flex items-center gap-1"
+                        className="px-2.5 py-1.5 bg-[#E6F3F3] hover:bg-[#D0E8E9] text-[#0B4F52] font-semibold rounded inline-flex items-center gap-1"
                       >
-                        <ExternalLink className="w-3.5 h-3.5" />
+                        <ExternalLink className="w-3.5 h-3.5" aria-hidden="true" />
                         <span>Open</span>
                       </a>
                       <button
@@ -996,10 +1126,10 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({
                           setStorageAssets((prev) => prev.filter((x) => x.id !== asset.id));
                           setStatusMessage(`Removed "${asset.fileName}" from Firebase Storage.`);
                         }}
-                        className="p-1.5 text-red-600 hover:bg-red-50 rounded"
-                        title="Delete from Firebase Storage"
+                        className="p-1.5 text-[#991B1B] hover:bg-[#FEF2F2] rounded"
+                        aria-label={`Delete ${asset.fileName}`}
                       >
-                        <Trash2 className="w-4 h-4" />
+                        <Trash2 className="w-4 h-4" aria-hidden="true" />
                       </button>
                     </div>
                   </div>
@@ -1010,26 +1140,26 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({
         </div>
       )}
 
-      {/* TAB 4: Categories Manager */}
+      {/* TAB 4: Subject Tracks Manager */}
       {activeTab === 'categories' && (
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-8 items-start">
-          <div className="lg:col-span-7 bg-white border border-slate-200 rounded-xl p-6">
-            <h2 className="font-display text-lg font-bold text-[#0A192F] mb-4">
-              Supported Technology Course Tracks
+          <div className="lg:col-span-7 bg-white border border-[#E4DCCD] rounded-lg p-6">
+            <h2 className="font-display text-lg font-semibold text-[#10243E] mb-4">
+              Subject tracks
             </h2>
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
               {categories.map((cat) => (
                 <div
                   key={cat.id}
-                  className="p-3.5 rounded-lg border border-slate-200 bg-slate-50/60"
+                  className="p-3.5 rounded-md border border-[#E4DCCD] bg-[#FAF7F2]"
                 >
-                  <div className="flex items-center justify-between">
-                    <span className="text-sm font-bold text-[#0A192F]">{cat.name}</span>
-                    <span className="text-[11px] font-mono-tabular text-[#B48A1E] uppercase">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-sm font-semibold text-[#10243E]">{cat.name}</span>
+                    <span className="text-[11px] font-mono-tabular text-[#0F6B6E] uppercase">
                       {cat.group}
                     </span>
                   </div>
-                  <p className="text-xs text-slate-600 mt-1">{cat.description}</p>
+                  <p className="text-xs text-[#52647A] mt-1 leading-relaxed">{cat.description}</p>
                 </div>
               ))}
             </div>
@@ -1056,14 +1186,17 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({
               setCatName('');
               setCatDesc('');
             }}
-            className="lg:col-span-5 bg-white border border-slate-200 rounded-xl p-6 space-y-4"
+            className="lg:col-span-5 bg-white border border-[#E4DCCD] rounded-lg p-6 space-y-4"
           >
-            <h3 className="font-display text-base font-bold text-[#0A192F]">
-              Add New Course Track
+            <h3 className="font-display text-lg font-semibold text-[#10243E]">
+              Add new subject track
             </h3>
             <div>
-              <label htmlFor="admin-cat-name" className="block text-xs font-semibold mb-1">
-                Track Name
+              <label
+                htmlFor="admin-cat-name"
+                className="block text-xs font-semibold text-[#10243E] mb-1.5"
+              >
+                Track name
               </label>
               <input
                 id="admin-cat-name"
@@ -1071,11 +1204,14 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({
                 value={catName}
                 onChange={(e) => setCatName(e.target.value)}
                 placeholder="e.g. Kubernetes, System Design, Machine Learning"
-                className="w-full px-3 py-2 text-xs border border-slate-300 rounded-lg"
+                className="w-full px-3.5 py-2 text-xs bg-white border border-[#C9BFA9] rounded-md text-[#10243E]"
               />
             </div>
             <div>
-              <label htmlFor="admin-cat-desc" className="block text-xs font-semibold mb-1">
+              <label
+                htmlFor="admin-cat-desc"
+                className="block text-xs font-semibold text-[#10243E] mb-1.5"
+              >
                 Description
               </label>
               <input
@@ -1083,14 +1219,14 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({
                 type="text"
                 value={catDesc}
                 onChange={(e) => setCatDesc(e.target.value)}
-                className="w-full px-3 py-2 text-xs border border-slate-300 rounded-lg"
+                className="w-full px-3.5 py-2 text-xs bg-white border border-[#C9BFA9] rounded-md text-[#10243E]"
               />
             </div>
             <button
               type="submit"
-              className="w-full py-2.5 bg-[#0A192F] text-white text-xs font-semibold rounded-lg"
+              className="w-full py-2.5 min-h-[44px] bg-[#0F6B6E] hover:bg-[#0B5558] text-white text-sm font-semibold rounded-md transition-colors"
             >
-              Add Category
+              Add track
             </button>
           </form>
         </div>
@@ -1098,47 +1234,50 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({
 
       {/* TAB 5: Orders, Payments & Refunds */}
       {activeTab === 'orders' && (
-        <div className="bg-white border border-slate-200 rounded-xl p-6 space-y-4">
-          <div className="flex items-center gap-2">
-            <ShieldCheck className="w-5 h-5 text-[#B48A1E]" />
-            <h2 className="font-display text-lg font-bold text-[#0A192F]">
-              Course Enrollments & Payment Status
+        <div className="bg-white border border-[#E4DCCD] rounded-lg p-5 sm:p-6 space-y-4">
+          <div className="flex items-center gap-2 border-b border-[#E4DCCD] pb-3.5">
+            <ShieldCheck className="w-5 h-5 text-[#0F6B6E]" aria-hidden="true" />
+            <h2 className="font-display text-lg font-semibold text-[#10243E]">
+              Orders &amp; payment status
             </h2>
           </div>
 
           {adminOrders.length === 0 ? (
-            <p className="text-sm text-slate-600 py-8 text-center">
-              No student enrollments have been completed yet. Verified online course orders will
-              appear here.
+            <p className="text-sm text-[#52647A] py-8 text-center">
+              No student orders recorded yet. Verified orders will appear here.
             </p>
           ) : (
             <div className="space-y-4">
               {adminOrders.map((ord) => (
                 <div
                   key={ord.id}
-                  className="p-4 rounded-xl border border-slate-200 space-y-3 bg-slate-50/40"
+                  className="p-4 rounded-lg border border-[#E4DCCD] space-y-3 bg-[#FAF7F2]/60"
                 >
-                  <div className="flex flex-wrap items-center justify-between gap-2">
-                    <div>
-                      <span className="font-mono-tabular text-xs font-bold text-[#0A192F]">
+                  <div className="flex flex-wrap items-start justify-between gap-2">
+                    <div className="min-w-0">
+                      <span className="font-mono-tabular text-xs font-bold text-[#10243E] break-all">
                         {ord.id}
                       </span>
-                      <span className="text-xs text-slate-400 mx-2">·</span>
-                      <span className="text-xs text-slate-700">
+                      <span className="text-xs text-[#C9BFA9] mx-2" aria-hidden="true">
+                        ·
+                      </span>
+                      <span className="text-xs text-[#2C3E55] break-all">
                         {ord.customerName} ({ord.customerEmail})
                       </span>
                     </div>
-                    <span className="font-mono-tabular text-sm font-bold text-[#0A192F]">
+                    <span className="font-mono-tabular text-sm font-bold text-[#10243E] shrink-0">
                       ₹{ord.totalAmountInr.toLocaleString('en-IN')}
                     </span>
                   </div>
 
-                  <p className="text-xs text-slate-600">{ord.itemSummary}</p>
-                  <p className="text-xs text-slate-500">Address: {ord.shippingAddressSummary}</p>
+                  <p className="text-xs sm:text-sm text-[#10243E] font-medium leading-snug">
+                    {ord.itemSummary}
+                  </p>
+                  <p className="text-xs text-[#52647A]">Fulfilment: {ord.shippingAddressSummary}</p>
 
-                  <div className="flex flex-wrap items-center justify-between gap-3 pt-2 border-t border-slate-200 text-xs">
-                    <div className="flex items-center gap-2">
-                      <span className="font-semibold text-slate-700">Shipment Status:</span>
+                  <div className="flex flex-col sm:flex-row sm:flex-wrap sm:items-center justify-between gap-3 pt-3 border-t border-[#E4DCCD] text-xs">
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      <span className="font-semibold text-[#10243E] mr-1">Shipment:</span>
                       {(['processing', 'packed', 'shipped', 'delivered'] as const).map((st) => (
                         <button
                           key={st}
@@ -1150,10 +1289,10 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({
                               `Order ${ord.id} shipment status updated to ${st}.`
                             )
                           }
-                          className={`px-2.5 py-1 rounded capitalize font-semibold ${
+                          className={`px-2.5 py-1.5 rounded capitalize font-semibold transition-colors ${
                             ord.shipmentStatus === st
-                              ? 'bg-[#0A192F] text-white'
-                              : 'bg-white border border-slate-300 text-slate-700'
+                              ? 'bg-[#10243E] text-white'
+                              : 'bg-white border border-[#C9BFA9] text-[#2C3E55] hover:bg-[#FAF7F2]'
                           }`}
                         >
                           {st}
@@ -1161,9 +1300,9 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({
                       ))}
                     </div>
 
-                    <div className="flex items-center gap-2">
-                      <span className="font-semibold text-slate-700">
-                        Payment ({ord.paymentStatus}):
+                    <div className="flex flex-wrap items-center gap-2">
+                      <span className="font-semibold text-[#10243E]">
+                        Payment: <span className="uppercase">{ord.paymentStatus}</span>
                       </span>
                       {ord.paymentStatus === 'paid' && (
                         <button
@@ -1175,9 +1314,9 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({
                               `Order ${ord.id} marked as refunded.`
                             )
                           }
-                          className="px-2.5 py-1 rounded bg-amber-100 text-amber-900 font-semibold"
+                          className="px-3 py-1.5 rounded bg-[#FEF9EC] border border-[#E5C98B] text-[#78350F] hover:bg-[#FDEFC9] font-semibold transition-colors"
                         >
-                          Issue Refund
+                          Issue refund
                         </button>
                       )}
                     </div>
@@ -1189,38 +1328,45 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({
         </div>
       )}
 
-      {/* TAB 6: Customers Directory (Without Exposing Credentials) */}
+      {/* TAB 6: Customers Directory */}
       {activeTab === 'customers' && (
-        <div className="bg-white border border-slate-200 rounded-xl p-6 space-y-4">
-          <div className="flex items-center gap-2">
-            <Users className="w-5 h-5 text-[#B48A1E]" />
-            <h2 className="font-display text-lg font-bold text-[#0A192F]">
-              Customer Directory (Zero Credential Exposure)
+        <div className="bg-white border border-[#E4DCCD] rounded-lg p-5 sm:p-6 space-y-4">
+          <div className="flex items-center gap-2 border-b border-[#E4DCCD] pb-3.5">
+            <Users className="w-5 h-5 text-[#0F6B6E]" aria-hidden="true" />
+            <h2 className="font-display text-lg font-semibold text-[#10243E]">
+              Customer directory
             </h2>
           </div>
-          <p className="text-xs text-slate-500">
-            Displays customer profile summaries and order counts. Password hashes, private tokens,
-            and payment instrument details are never stored or exposed.
+          <p className="text-xs text-[#52647A]">
+            Displays customer profile summaries and order counts. Credentials and payment details
+            are never exposed.
           </p>
-          <div className="divide-y divide-slate-200 border border-slate-200 rounded-lg">
-            {uniqueCustomers.map((c) => (
-              <div key={c.uid} className="p-4 flex items-center justify-between text-xs">
-                <div>
-                  <p className="font-bold text-slate-900">{c.name}</p>
-                  <p className="text-slate-500">
-                    {c.email} · UID: <span className="font-mono-tabular">{c.uid}</span>
-                  </p>
+          {uniqueCustomers.length === 0 ? (
+            <p className="text-sm text-[#52647A] py-6 text-center">No customer orders yet.</p>
+          ) : (
+            <div className="divide-y divide-[#E4DCCD] border border-[#E4DCCD] rounded-md">
+              {uniqueCustomers.map((c) => (
+                <div
+                  key={c.uid}
+                  className="p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-xs"
+                >
+                  <div className="min-w-0">
+                    <p className="font-semibold text-[#10243E]">{c.name}</p>
+                    <p className="text-[#52647A] break-all">
+                      {c.email} · UID: <span className="font-mono-tabular">{c.uid}</span>
+                    </p>
+                  </div>
+                  <span className="font-mono-tabular font-semibold text-[#10243E] shrink-0">
+                    {c.ordersCount} {c.ordersCount === 1 ? 'order' : 'orders'}
+                  </span>
                 </div>
-                <span className="font-mono-tabular font-semibold text-[#0A192F]">
-                  {c.ordersCount} Order(s)
-                </span>
-              </div>
-            ))}
-          </div>
+              ))}
+            </div>
+          )}
         </div>
       )}
 
-      {/* TAB 7: Homepage Banners & Featured Products */}
+      {/* TAB 7: Featured Products & Offer Settings */}
       {activeTab === 'banners' && (
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-8 items-start">
           <form
@@ -1232,39 +1378,45 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({
                   id: 'banner-launch-offer',
                   title: bannerTitle.trim(),
                   subtitle: bannerSubtitle.trim(),
-                  ctaText: 'Explore Courses',
+                  ctaText: 'Explore courses',
                   ctaLink: 'courses',
                   couponCode: bannerCoupon.trim().toUpperCase(),
                   discountPercent: Number(bannerDiscount) || 20,
                   active: true,
                 },
-                'Homepage promotional banner updated.'
+                'Storefront offer settings updated.'
               );
             }}
-            className="lg:col-span-6 bg-white border border-slate-200 rounded-xl p-6 space-y-4"
+            className="lg:col-span-6 bg-white border border-[#E4DCCD] rounded-lg p-6 space-y-4"
           >
-            <div className="flex items-center gap-2">
-              <Megaphone className="w-5 h-5 text-[#B48A1E]" />
-              <h2 className="font-display text-lg font-bold text-[#0A192F]">
-                Homepage Promotional Banner & Offer Code
+            <div className="flex items-center gap-2 border-b border-[#E4DCCD] pb-3.5">
+              <Megaphone className="w-5 h-5 text-[#0F6B6E]" aria-hidden="true" />
+              <h2 className="font-display text-lg font-semibold text-[#10243E]">
+                Offer &amp; coupon configuration
               </h2>
             </div>
 
             <div>
-              <label htmlFor="banner-title" className="block text-xs font-semibold mb-1">
-                Banner Headline
+              <label
+                htmlFor="banner-title"
+                className="block text-xs font-semibold text-[#10243E] mb-1.5"
+              >
+                Headline
               </label>
               <input
                 id="banner-title"
                 type="text"
                 value={bannerTitle}
                 onChange={(e) => setBannerTitle(e.target.value)}
-                className="w-full px-3 py-2 text-xs border border-slate-300 rounded-lg"
+                className="w-full px-3.5 py-2 text-xs bg-white border border-[#C9BFA9] rounded-md text-[#10243E]"
               />
             </div>
 
             <div>
-              <label htmlFor="banner-sub" className="block text-xs font-semibold mb-1">
+              <label
+                htmlFor="banner-sub"
+                className="block text-xs font-semibold text-[#10243E] mb-1.5"
+              >
                 Subtitle
               </label>
               <input
@@ -1272,25 +1424,31 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({
                 type="text"
                 value={bannerSubtitle}
                 onChange={(e) => setBannerSubtitle(e.target.value)}
-                className="w-full px-3 py-2 text-xs border border-slate-300 rounded-lg"
+                className="w-full px-3.5 py-2 text-xs bg-white border border-[#C9BFA9] rounded-md text-[#10243E]"
               />
             </div>
 
             <div className="grid grid-cols-2 gap-3">
               <div>
-                <label htmlFor="banner-coupon" className="block text-xs font-semibold mb-1">
-                  Active Coupon Code
+                <label
+                  htmlFor="banner-coupon"
+                  className="block text-xs font-semibold text-[#10243E] mb-1.5"
+                >
+                  Coupon code
                 </label>
                 <input
                   id="banner-coupon"
                   type="text"
                   value={bannerCoupon}
                   onChange={(e) => setBannerCoupon(e.target.value)}
-                  className="w-full px-3 py-2 text-xs border border-slate-300 rounded-lg font-mono-tabular uppercase"
+                  className="w-full px-3.5 py-2 text-xs bg-white border border-[#C9BFA9] rounded-md font-mono-tabular uppercase text-[#10243E]"
                 />
               </div>
               <div>
-                <label htmlFor="banner-pct" className="block text-xs font-semibold mb-1">
+                <label
+                  htmlFor="banner-pct"
+                  className="block text-xs font-semibold text-[#10243E] mb-1.5"
+                >
                   Discount (%)
                 </label>
                 <input
@@ -1298,43 +1456,48 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({
                   type="number"
                   value={bannerDiscount}
                   onChange={(e) => setBannerDiscount(Number(e.target.value))}
-                  className="w-full px-3 py-2 text-xs border border-slate-300 rounded-lg font-mono-tabular"
+                  className="w-full px-3.5 py-2 text-xs bg-white border border-[#C9BFA9] rounded-md font-mono-tabular text-[#10243E]"
                 />
               </div>
             </div>
 
             <button
               type="submit"
-              className="w-full py-2.5 bg-[#0A192F] text-white text-xs font-semibold rounded-lg"
+              className="w-full py-2.5 min-h-[44px] bg-[#0F6B6E] hover:bg-[#0B5558] text-white text-sm font-semibold rounded-md transition-colors"
             >
-              Save Homepage Banner
+              Save configuration
             </button>
           </form>
 
-          <div className="lg:col-span-6 bg-white border border-slate-200 rounded-xl p-6 space-y-3">
-            <h3 className="font-display text-lg font-bold text-[#0A192F]">
-              Toggle Homepage Featured Products
+          <div className="lg:col-span-6 bg-white border border-[#E4DCCD] rounded-lg p-6 space-y-3">
+            <h3 className="font-display text-lg font-semibold text-[#10243E] border-b border-[#E4DCCD] pb-3.5">
+              Homepage featured items
             </h3>
-            <div className="divide-y divide-slate-200">
+            <div className="divide-y divide-[#E4DCCD]">
               {products.map((p) => (
-                <div key={p.id} className="py-2.5 flex items-center justify-between text-xs">
-                  <span className="font-medium text-slate-800 truncate max-w-[70%]">{p.title}</span>
+                <div
+                  key={p.id}
+                  className="py-3 flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-xs"
+                >
+                  <span className="font-medium text-[#10243E] leading-snug">
+                    {formatCleanTitle(p.title)}
+                  </span>
                   <button
                     type="button"
                     onClick={() =>
                       executeAdminAction(
                         'update_product_status',
                         { productId: p.id, featured: !p.featured },
-                        `Updated featured state for "${p.title}".`
+                        `Updated featured state for "${formatCleanTitle(p.title)}".`
                       )
                     }
-                    className={`px-3 py-1 rounded font-semibold ${
+                    className={`px-3 py-1.5 rounded font-semibold shrink-0 self-start sm:self-auto transition-colors ${
                       p.featured
-                        ? 'bg-[#D4AF37]/25 text-[#0A192F] border border-[#D4AF37]'
-                        : 'bg-slate-100 text-slate-600'
+                        ? 'bg-[#0F6B6E] text-white'
+                        : 'bg-[#FAF7F2] border border-[#C9BFA9] text-[#52647A]'
                     }`}
                   >
-                    {p.featured ? 'Featured on Home' : 'Not Featured'}
+                    {p.featured ? 'Featured' : 'Not featured'}
                   </button>
                 </div>
               ))}
